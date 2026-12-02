@@ -28,6 +28,16 @@ done
 # an existing output: kept without -f (status 1), replaced with it
 if "$PPA" a -q "$W/in/rgb8.png" 2>/dev/null; then fail "replaced an existing output without -f"; fi
 "$PPA" a -q -f "$W/in/rgb8.png" || fail "-f"
+# an output that is its own input: refused even with -f, the input untouched
+mkdir -p "$W/self"; cp "$W/in/rgb8.png" "$W/self/s.png"
+if "$PPA" a -q -f "$W/self/s.png" -o "$W/self/s.png" 2> "$W/self/e1"; then fail "a -f s.png -o s.png"; fi
+grep -q 's.png: is the input itself' "$W/self/e1" || fail "a -f s.png -o s.png: the message"
+cmp -s "$W/in/rgb8.png" "$W/self/s.png" || fail "a -f s.png -o s.png replaced the input"
+"$PPA" a -q "$W/self/s.png" -o "$W/self/s.ppa" || fail "a s.png -o s.ppa"
+cp "$W/self/s.ppa" "$W/self/s.ref"; ln -sf s.ppa "$W/self/sl.png"
+if "$PPA" x -q -f "$W/self/s.ppa" -o "$W/self/sl.png" 2> "$W/self/e2"; then fail "x -f s.ppa -o a link to it"; fi
+grep -q 'is the input itself (a link to it)' "$W/self/e2" || fail "x -f to a link: the message"
+cmp -s "$W/self/s.ppa" "$W/self/s.ref" || fail "x -f to a link replaced the input"
 # -n writes nothing
 rm -f "$W/in/gray8.ppa"
 "$PPA" a -q -n "$W/in/gray8.png" || fail "-n"
@@ -149,4 +159,4 @@ set +e
 set -e
 [ "$u1" -eq 2 ] && [ "$u2" -eq 2 ] && [ "$u3" -eq 2 ] && [ "$u4" -eq 2 ] && [ "$u5" -eq 2 ] && [ "$u6" -eq 2 ] \
   || fail "usage errors give $u1 $u2 $u3 $u4 $u5 $u6"
-echo "cli: $n files back, 0.1.0's files, -f, -n, the levels, list, a damaged file, usage, t, info, --json, --stats, report, a bug, --keep-corrupt, leftovers and selftest: 0 failures"
+echo "cli: $n files back, 0.1.0's files, -f, -n, the levels, list, a damaged file, an output that is its own input, usage, t, info, --json, --stats, report, a bug, --keep-corrupt, leftovers and selftest: 0 failures"

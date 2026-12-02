@@ -270,6 +270,10 @@ The summary: `command`, `files`, `failed`, `bugs`, `bytes_in`, `bytes_out`,
   written in place when there is no `-f`.)
 - Two inputs of one run with the same output, or an output that is
   another input of the run, fail instead of overwriting each other.
+- An output that is its own input is refused, with or without `-f`
+  (0.7.3): `ppa a -f x.png -o x.png` replaced the PNG with its `.ppa`.
+  On Unix the same goes for a name that leads to the input through a link
+  (the same device and inode).
 
 The file layer is PJA's (`pas/ppafs.pas` is its `pjafs.pas`).
 
