@@ -34,10 +34,14 @@ if "$PPA" a -q -f "$W/self/s.png" -o "$W/self/s.png" 2> "$W/self/e1"; then fail 
 grep -q 's.png: is the input itself' "$W/self/e1" || fail "a -f s.png -o s.png: the message"
 cmp -s "$W/in/rgb8.png" "$W/self/s.png" || fail "a -f s.png -o s.png replaced the input"
 "$PPA" a -q "$W/self/s.png" -o "$W/self/s.ppa" || fail "a s.png -o s.ppa"
-cp "$W/self/s.ppa" "$W/self/s.ref"; ln -sf s.ppa "$W/self/sl.png"
-if "$PPA" x -q -f "$W/self/s.ppa" -o "$W/self/sl.png" 2> "$W/self/e2"; then fail "x -f s.ppa -o a link to it"; fi
-grep -q 'is the input itself (a link to it)' "$W/self/e2" || fail "x -f to a link: the message"
-cmp -s "$W/self/s.ppa" "$W/self/s.ref" || fail "x -f to a link replaced the input"
+# a link to the input: Unix only (Git Bash's ln copies, and on Windows only
+# the names are compared)
+case $(uname -s) in MINGW*|MSYS*|CYGWIN*) ;; *)
+  cp "$W/self/s.ppa" "$W/self/s.ref"; ln -sf s.ppa "$W/self/sl.png"
+  if "$PPA" x -q -f "$W/self/s.ppa" -o "$W/self/sl.png" 2> "$W/self/e2"; then fail "x -f s.ppa -o a link to it"; fi
+  grep -q 'is the input itself (a link to it)' "$W/self/e2" || fail "x -f to a link: the message"
+  cmp -s "$W/self/s.ppa" "$W/self/s.ref" || fail "x -f to a link replaced the input" ;;
+esac
 # -n writes nothing
 rm -f "$W/in/gray8.ppa"
 "$PPA" a -q -n "$W/in/gray8.png" || fail "-n"
