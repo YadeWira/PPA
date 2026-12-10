@@ -212,7 +212,8 @@ with a prototype of each when the ZPAQL is written.
 ## Layer 6: the stream
 
 `ppacodec.Compress` takes a whole file. The stream is one version byte
-(`STREAM_VERSION`: 3 since 0.3.0, each image's deflate recipe of any kind;
+(`STREAM_VERSION`: 7 since 0.8.0, the Adam7 model, versions 4 to 6 the
+deflate recipes of libdeflate and zopfli (below); 3 since 0.3.0, each image's deflate recipe of any kind;
 2 since 0.1.1, the static model's 320 contexts; 1, PPA 0.1.0's; all still
 read; a file is written with the oldest version that holds it, never newer
 than `Compress`'s `maxVersion`, which ppa1 sets to 2), the count and
@@ -224,7 +225,8 @@ and the substreams, each its own arithmetic stream. Substream 0 holds:
   length and CRC when wrong, and either the image stream it belongs to (and
   an fdAT's sequence number) or its data; the bytes after the end; and for
   each image stream how it is kept (as bytes, as an image with the static,
-  the fast or the slow model, as PJA's stream);
+  the fast or the slow model or, from version 7, the Adam7 model, as PJA's
+  stream);
 - then the image streams kept as **bytes**, in order (the byte model, one
   that goes on learning from stream to stream).
 
@@ -642,6 +644,57 @@ packPNG 2.0l on `.ppg` made from the same photos:
 So one thread extracts the photos 1.5 times as slowly as packPNG, no
 longer 2.1 times: not yet as fast. The corpus and the generated set are
 mostly the slow model, untouched here.
+
+## Layer 5, the Adam7 model (03/12/2026)
+
+An interlaced (Adam7) image was coded pass by pass as seven small images,
+each line's neighbours those of its own pass: in pass 7, half the image,
+"the pixel above" was two lines up, though the line just above and the one
+just below were already known (passes 1 to 6). Measured on five generated
+images (`tools/bench/mkgen.py`) in both forms, the slow model coded the
+interlaced ones 22 to 40% larger than the same image not interlaced
+(the photo: 345,712 bytes against 273,783), and JPEG XL's lossless mode
+was 17 to 24% smaller than PPA on them.
+
+`CodeImageAdam` (`ppamodel`, stream version 7, `MODE_ADAM`) codes the same
+bytes in the same order (the passes, then each line, as the stream has
+them) with the slow model's tables, mixer, APM and match model; only the
+contexts change. Each byte's come from the image at full size, a canvas
+filled as the bytes are coded: the nearest known pixel to the left, to the
+right, above, below and above-left (up to 8 steps; known: a pixel of a
+pass before, or of this pass before it), and from those:
+
+- the left and the upper neighbour corrected by the previous channel's
+  change from its own (the colour contexts of the slow model);
+- the linear extrapolations 2U - UU and 2L - LL;
+- the averages of left and right, and of above and below, where the
+  right and the lower neighbours are known (in pass 7, both above and
+  below are);
+- the average of the known neighbours corrected by what the previous
+  channel's average missed by;
+- the whole pixel above, and the whole pixel below (or to the right), with
+  this pixel's bytes so far.
+
+Eight contexts, chosen by ablation from fourteen (eleven gave 1.7% less on
+interlaced images; eight keep the slow model's tables and vectors). The
+second weight set and nothing else follow the activity, from the same
+neighbours. Samples of 16 bits are coded as bytes with the same contexts
+(the slow model's 16-bit ones need the line above in the same pass).
+Interlaced images of 1, 2 and 4 bits keep the slow model.
+
+Measured on the interlaced images of the benchmark's sets and of the
+corpus (13 images, 8 and 16 bits), the model alone: 83.7% of the slow
+model's bytes, each image smaller; the five generated images 3 to 5% from
+their non-interlaced form (the photo: 286,543 bytes). The C loop and the
+Pascal reference give the same streams (`measure_model -a`, `tests/adam7`).
+
+**The choice**: where the slow model would be tried or taken for an
+interlaced image of 8 or 16 bits, the Adam7 model is: at `-3` it takes every
+such image, at `-2` it is the slow one of `ChooseModel`'s trial (whole
+images up to `INTERLACED_TRY_BYTES`, as before: a larger interlaced image
+takes the static model there), at `-1` never. A file holding an image of
+this model is a version 7 stream; every other file is written as before,
+so 0.7 reads it.
 
 ## Speed, first pass (31/10/2026)
 

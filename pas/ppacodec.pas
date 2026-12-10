@@ -43,8 +43,11 @@ const
     corrections); 4, version 3's and kind 2's libdeflate (encoder 2: the
     same layout, a value a version 3 reader refuses); 5, and kind 2's
     zopfli (encoder 3); 6, and zopfli's variant 1 (the Rust port: oxipng's
-    --zopfli). }
-  STREAM_VERSION = 6;
+    --zopfli); 7, and the Adam7 model (MODE_ADAM), written only when an
+    image takes it. }
+  STREAM_VERSION = 7;
+  { the first version with the Adam7 model }
+  ADAM_VERSION = 7;
   { the oldest version Compress writes: what every file needs (version 1's
     static model is not written any more). A file writes the oldest
     version that holds everything in it, so a file the zlib parameters
@@ -94,15 +97,18 @@ const
   MODE_FAST = 3;
   { the static model (ppastatic) }
   MODE_STATIC = 4;
-  MODE_NAMES: array[MODE_BYTES..MODE_STATIC] of string = ('bytes', 'slow model', 'JPEG (PJA)', 'fast model',
-    'static model');
+  { the Adam7 model (ppamodel.CodeImageAdam): an interlaced image of 8- or
+    16-bit samples, from stream version 7 }
+  MODE_ADAM = 5;
+  MODE_NAMES: array[MODE_BYTES..MODE_ADAM] of string = ('bytes', 'slow model', 'JPEG (PJA)', 'fast model',
+    'static model', 'Adam7 model');
 
 type
   TCodecStats = record
     images, imageBytes: Integer;      { image streams kept as images, and their bytes }
     rawStreams, rawBytes: Integer;    { image streams kept as bytes }
     { the image streams kept each way, and the bands the images were cut into }
-    modes: array[MODE_BYTES..MODE_STATIC] of Integer;
+    modes: array[MODE_BYTES..MODE_ADAM] of Integer;
     bands: Integer;
   end;
 
@@ -151,7 +157,7 @@ uses Math, ppapng, ppadeflate, ppazlib, ppapreflate, ppazopfli, ppapixels, ppaar
   pjablake3, pjacodec, pjamodel, pjav7;
 
 const
-  IMAGE_MODES = [MODE_IMAGE, MODE_FAST, MODE_STATIC];
+  IMAGE_MODES = [MODE_IMAGE, MODE_FAST, MODE_STATIC, MODE_ADAM];
   { A non-interlaced image goes in horizontal bands of at least this many
     unfiltered bytes, at most MAX_BANDS, each its own arithmetic stream with
     its own model, coded and decoded in parallel. The count depends only on
@@ -364,7 +370,7 @@ end;
   more than STATIC_LOSS percent larger than the fast one (drawings); then
   the slow one if it is SLOW_GAIN percent smaller than the fast one, else
   the fast one. Photographs take the static model. }
-function ChooseModel(var px: TPixels; slow: Boolean): Integer;
+function ChooseModel(var px: TPixels; slow, adam: Boolean): Integer;
 var y0, rows, rb, h: SizeInt; e: TArithEncoder; sStatic, sFast, sSlow: SizeInt;
 begin
   Result := MODE_FAST;
@@ -386,6 +392,12 @@ begin
     if Int64(sStatic) * 100 <= Int64(sFast) * (100 + STATIC_LOSS) then Exit(MODE_STATIC);
   end;
   if not slow then Exit;
+  if adam and AdamFits(px) then begin
+    { interlaced: the Adam7 model is the slow one }
+    e.Init; CodeImageAdam(px, @e, nil); sSlow := Length(e.Finish);
+    if Int64(sSlow) * 100 < Int64(sFast) * (100 - SLOW_GAIN) then Result := MODE_ADAM;
+    Exit;
+  end;
   e.Init; CodeImageBand(px, y0, rows, @e, nil); sSlow := Length(e.Finish);
   if Int64(sSlow) * 100 < Int64(sFast) * (100 - SLOW_GAIN) then Result := MODE_IMAGE;
 end;
@@ -415,7 +427,7 @@ end;
   stream version Compress may write; threads: the recipe search's (the same
   plan with any) }
 function PlanImage(const p: TPng; s: SizeInt; model, maxVersion, threads, level: Integer; out plan: TStreamPlan): Boolean;
-var info: TImageInfo; a: TBytes;
+var info: TImageInfo; a: TBytes; adam: Boolean;
 begin
   if model < 0 then model := TestModel;
   Result := False;
@@ -434,9 +446,12 @@ begin
     ZOP_MAX_BY_LEVEL[level], MaxZopVariant(maxVersion)) <> dsOk then Exit;
   if RecipeVersion(plan.recipe) > maxVersion then Exit;
   { a model given takes every image it can (ChooseModel's trials skipped) }
-  if (model = MODE_IMAGE) or ((model in [MODE_FAST, MODE_STATIC]) and FastEligible(info)) then
+  adam := (maxVersion >= ADAM_VERSION) and AdamFits(plan.px);
+  if (model = MODE_IMAGE) or ((model in [MODE_FAST, MODE_STATIC]) and FastEligible(info)) or
+     ((model = MODE_ADAM) and adam) then
     plan.mode := model
-  else if (level <> LEVEL_MAX) and FastEligible(info) then plan.mode := ChooseModel(plan.px, level <> LEVEL_FAST)
+  else if (level <> LEVEL_MAX) and FastEligible(info) then plan.mode := ChooseModel(plan.px, level <> LEVEL_FAST, adam)
+  else if adam then plan.mode := MODE_ADAM
   else plan.mode := MODE_IMAGE;
   Result := True;
 end;
@@ -482,6 +497,7 @@ var
     end;
     e.Init;
     if plans[jobs[k].s].mode = MODE_FAST then CodeImageFast(plans[jobs[k].s].px, jobs[k].firstRow, jobs[k].rows, @e, nil)
+    else if plans[jobs[k].s].mode = MODE_ADAM then CodeImageAdam(plans[jobs[k].s].px, @e, nil)
     else CodeImageBand(plans[jobs[k].s].px, jobs[k].firstRow, jobs[k].rows, @e, nil);
     subs[k] := e.Finish;
   end;
@@ -492,7 +508,10 @@ var
   begin
     Result := OLDEST_WRITTEN_VERSION;
     for s := 0 to High(p.streams) do
-      if plans[s].mode in IMAGE_MODES then Result := Max(Result, RecipeVersion(plans[s].recipe));
+      if plans[s].mode in IMAGE_MODES then begin
+        Result := Max(Result, RecipeVersion(plans[s].recipe));
+        if plans[s].mode = MODE_ADAM then Result := Max(Result, ADAM_VERSION);
+      end;
   end;
 
   { the structure: the chunks (each one's own data, or its stream's
@@ -885,6 +904,7 @@ var
     end;
     d.Init(Copy(stream, subPos[k + 1], subLen[k + 1]), 0);
     if modes[jobs[k].s] = MODE_FAST then CodeImageFast(pxs[jobs[k].s], jobs[k].firstRow, jobs[k].rows, nil, @d)
+    else if modes[jobs[k].s] = MODE_ADAM then CodeImageAdam(pxs[jobs[k].s], nil, @d)
     else CodeImageBand(pxs[jobs[k].s], jobs[k].firstRow, jobs[k].rows, nil, @d);
   end;
 
@@ -1017,7 +1037,8 @@ begin
     p.streams[s].header := Int64(r.GetVar(nChunks)) - 1;
     p.streams[s].frame := Int64(r.GetVar(nChunks)) - 1;
     modes[s] := r.Get;
-    if not r.ok or (modes[s] > MODE_STATIC) then Exit(Bad('bad structure'));
+    if not r.ok or (modes[s] > MODE_ADAM) then Exit(Bad('bad structure'));
+    if (modes[s] = MODE_ADAM) and (stream[0] < ADAM_VERSION) then Exit(Bad('bad structure'));
     if (modes[s] = MODE_JPEG) and not (p.streams[s].kind in [skJdat, skJdaa]) then Exit(Bad('bad structure'));
     if modes[s] in IMAGE_MODES then begin
       if stream[0] >= 3 then begin
@@ -1055,6 +1076,7 @@ begin
         their streams, inside the declared size, bound them }
       if not StreamImage(p, s, info) or not LayoutSize(info, imgSize) then Exit(Bad('bad image header'));
       if (modes[s] in [MODE_FAST, MODE_STATIC]) and not FastEligible(info) then Exit(Bad('bad structure'));
+      if (modes[s] = MODE_ADAM) and not ((info.interlace = 1) and (info.depth in [8, 16])) then Exit(Bad('bad structure'));
       if imgSize + Int64(Length(pxTails[s])) > MAX_INFLATE_RATIO * streamLen[s] + 1024 then
         Exit(Bad('image larger than its stream can hold'));
       Inc(allImages, imgSize + Int64(Length(pxTails[s])));
@@ -1194,6 +1216,7 @@ initialization
   if BandBytes < 1 then BandBytes := BAND_BYTES;
   BandsReverse := GetEnvironmentVariable('PPA_TEST_BANDS_REVERSE') = '1';
   if GetEnvironmentVariable('PPA_TEST_MODEL') = 'slow' then TestModel := MODE_IMAGE
+  else if GetEnvironmentVariable('PPA_TEST_MODEL') = 'adam' then TestModel := MODE_ADAM
   else if GetEnvironmentVariable('PPA_TEST_MODEL') = 'fast' then TestModel := MODE_FAST
   else if GetEnvironmentVariable('PPA_TEST_MODEL') = 'static' then TestModel := MODE_STATIC;
 end.

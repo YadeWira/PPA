@@ -3,9 +3,11 @@
   by the model and decoded again (they must come back), with the sizes:
   coded against the zlib stream the image came in.
 
-    measure_model <directory> [-v] [-e]
+    measure_model <directory> [-v] [-e] [-a]
 
-  -e codes only (no decoding back): for tuning the model, quicker. }
+  -e codes only (no decoding back): for tuning the model, quicker.
+  -a the Adam7 model (CodeImageAdam) instead, on the interlaced images it
+     takes; the others are left out. }
 program measure_model;
 {$I ../ppa.inc}
 uses SysUtils, Classes, DateUtils, ppacrc, ppapng, ppadeflate, ppapixels, ppaarith, ppamodel;
@@ -20,10 +22,11 @@ var
   d, coded: TBytes; p: TPng; z: TZStream; info: TImageInfo; px, back: TPixels;
   e: TArithEncoder; dc: TArithDecoder;
   streamBytes, codedBytes, rawBytes, failures, images: Int64;
-  t0: TDateTime; crc: LongWord; encodeOnly: Boolean;
+  t0: TDateTime; crc: LongWord; encodeOnly, adam: Boolean;
 begin
   dir := ParamStr(1); verbose := (ParamStr(2) = '-v') or (ParamStr(3) = '-v');
   encodeOnly := (ParamStr(2) = '-e') or (ParamStr(3) = '-e');
+  adam := (ParamStr(2) = '-a') or (ParamStr(3) = '-a') or (ParamStr(4) = '-a');
   files := TStringList.Create; files.Sorted := True;
   if FindFirst(dir + '/*', faAnyFile, sr) = 0 then begin
     repeat if (sr.Attr and faDirectory) = 0 then files.Add(dir + '/' + sr.Name); until FindNext(sr) <> 0;
@@ -39,8 +42,9 @@ begin
       if not (p.streams[s].kind in [skIdat, skFdat]) then Continue;
       if not ppadeflate.Decode(p.streams[s].data, not IsZlibHeader(p.streams[s].data), MAX_IMAGE_BYTES, z).Ok then Continue;
       if not StreamImage(p, s, info) or not Unfilter(z.plain, info, px) then Continue;
+      if adam and not AdamFits(px) then Continue;
       e.Init;
-      CodeImage(px, @e, nil);
+      if adam then CodeImageAdam(px, @e, nil) else CodeImage(px, @e, nil);
       coded := e.Finish;
       if encodeOnly then back := px else begin
       { decode into a copy with the same layout }
@@ -48,7 +52,7 @@ begin
       back.filters := nil; SetLength(back.filters, Length(px.filters));
       back.data := nil; SetLength(back.data, Length(px.data));
       dc.Init(coded);
-      CodeImage(back, nil, @dc);
+      if adam then CodeImageAdam(back, nil, @dc) else CodeImage(back, nil, @dc);
       if (Length(px.data) > 0) and not CompareMem(@back.data[0], @px.data[0], Length(px.data)) or
          (Length(px.filters) > 0) and not CompareMem(@back.filters[0], @px.filters[0], Length(px.filters)) then begin
         Inc(failures); Writeln('  FAIL decoded image differs, stream ', s, '  ', name);

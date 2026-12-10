@@ -37,6 +37,7 @@ extension. A version past 1 is a newer PPA's.
 | 4 | 0.4.0 | 0.4.0 and later | version 3, and kind 2's libdeflate (encoder 2: oxipng's streams, rebuilt by libdeflate's own compressor at their level); written only when an image's recipe is libdeflate's, so 0.3.0 reads every other file 0.4.0 writes |
 | 5 | 0.5.0 | 0.5.0 and later | version 4, and kind 2's zopfli (encoder 3: zopflipng's and advpng -z4's streams, rebuilt by zopfli's own deflate with their options; at the default level only for images of up to 64 KiB of bytes); written only when an image's recipe is zopfli's, so 0.4.0 reads every other file |
 | 6 | 0.6.0 | 0.6.0 and later | version 5, and zopfli's variant 1, the Rust port (oxipng's `--zopfli`: the zopfli crate 0.8, whose optimal pass differs from 1.0.3's in three places); written only when an image's recipe is that variant, so 0.5.0 reads every other file |
+| 7 | 0.8.0 | 0.8.0 and later | version 6, and the Adam7 model (an interlaced image of 8- or 16-bit samples coded on the whole image as far as it is known, `MODE_ADAM`); written only when an image takes it, so 0.6.0 reads every other file |
 
 A recipe format, once a stream PPA wrote holds it, gives the same deflate
 stream for every recipe it accepts, forever: `tests/recipes/` holds

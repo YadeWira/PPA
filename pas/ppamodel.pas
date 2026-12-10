@@ -39,6 +39,15 @@ procedure CodeImage(var px: TPixels; enc: PArithEncoder; dec: PArithDecoder);
   image (a band), with a model of its own: bands code and decode
   independently. An interlaced image is always coded whole. }
 procedure CodeImageBand(var px: TPixels; firstRow, rows: SizeInt; enc: PArithEncoder; dec: PArithDecoder);
+{ The Adam7 model (the codec's MODE_ADAM): an interlaced image of 8- or
+  16-bit samples, its passes in order as CodeImage codes them, with the same
+  tables, mixer, APM and match model, but each byte's contexts taken from
+  the whole image as far as it is known: the pixels of the passes before
+  (the nearest on each side, below and to the right included) and those of
+  its own pass before it. The canvas costs the image's size again. }
+procedure CodeImageAdam(var px: TPixels; enc: PArithEncoder; dec: PArithDecoder);
+{ Whether CodeImageAdam takes the image: Adam7, samples of 8 or 16 bits }
+function AdamFits(const px: TPixels): Boolean;
 
 type
   { The model of plain bytes (a file's chunks, streams kept as bytes):
@@ -130,6 +139,9 @@ type
     mtab: array of Cardinal;
     mm: array[0..31] of TCounter;
     mptr, mlen: SizeInt;
+    { the Adam7 model's canvas (CodeImageAdam), else nil }
+    cv: TBytes;
+    cvW, cvH, pass, yy: SizeInt;
   end;
 
 type
@@ -158,6 +170,9 @@ type
     mm: Pointer;
     sample16: SizeInt;
     bandStart: SizeInt;
+    cv: PByte;
+    cvW, cvH, pass, yy: SizeInt;
+    passOf: PByte;
   end;
 
 procedure ppam_row(var a: TRowArgs); cdecl; external name 'ppam_row';
@@ -303,6 +318,113 @@ begin
   Result := ((h shr (32 - BUCKET_BITS)) and ((1 shl BUCKET_BITS) - 1)) shl 4;
 end;
 
+{ The Adam7 model's canvas: where the pixel being coded is, its nearest
+  known neighbours (first bytes on the canvas, -1: none), each channel's
+  average around it; ppamodelc.c's cv_known, cv_near and canvas branch }
+type
+  TCanvasPos = record
+    cX, me, nL, nR, nU, nD, nUL, nUU, nLL: SizeInt;
+    a4prev: array[0..15] of Integer;
+  end;
+
+const
+  ADAM_X0: array[0..6] of Integer = (0, 4, 0, 2, 0, 1, 0);
+  ADAM_DX: array[0..6] of Integer = (8, 8, 4, 4, 2, 2, 1);
+  ADAM_Y0: array[0..6] of Integer = (0, 0, 4, 0, 2, 0, 1);
+  ADAM_DY: array[0..6] of Integer = (8, 8, 8, 4, 4, 2, 2);
+
+var
+  AdamPassOf: array[0..63] of Byte;   { the pass of each pixel of an 8x8 block }
+
+function CvKnown(const m: TModel; x, y: SizeInt; p: Integer; X0, Y0: SizeInt): Boolean; inline;
+var q: Integer;
+begin
+  if (x < 0) or (y < 0) or (x >= m.cvW) or (y >= m.cvH) then Exit(False);
+  q := AdamPassOf[(y and 7) * 8 + (x and 7)];
+  Result := (q < p) or ((q = p) and ((y < Y0) or ((y = Y0) and (x < X0))));
+end;
+
+function CvNear(const m: TModel; bpp: SizeInt; stepX, stepY, p: Integer; X0, Y0: SizeInt): SizeInt;
+var t: SizeInt;
+begin
+  for t := 1 to 8 do
+    if CvKnown(m, X0 + stepX * t, Y0 + stepY * t, p, X0, Y0) then
+      Exit(((Y0 + stepY * t) * m.cvW + X0 + stepX * t) * bpp);
+  Result := -1;
+end;
+
+procedure CanvasContexts(const m: TModel; var c: TCanvasPos; bpp, x, k: SizeInt;
+  out base: array of Cardinal; out act: Integer);
+var
+  Y, uy, y2, leftX, x2, i, nb: SizeInt;
+  L, U, R, D, UL, a2, a3, a4, s4, cp, ip, dL, dU, UU, LL, hR, hD, q, i1, j1, dd, p: Integer;
+  npU, npD, cur: Cardinal;
+begin
+  Y := m.yy; p := m.pass;
+  if k = 0 then begin
+    c.cX := ADAM_X0[p] + (x div bpp) * ADAM_DX[p];
+    c.me := (Y * m.cvW + c.cX) * bpp;
+    c.nL := CvNear(m, bpp, -1, 0, p, c.cX, Y); c.nR := CvNear(m, bpp, 1, 0, p, c.cX, Y);
+    c.nU := CvNear(m, bpp, 0, -1, p, c.cX, Y); c.nD := CvNear(m, bpp, 0, 1, p, c.cX, Y);
+    c.nUL := CvNear(m, bpp, -1, -1, p, c.cX, Y);
+    c.nUU := -1; c.nLL := -1;
+    if c.nU >= 0 then begin
+      uy := c.nU div bpp div m.cvW; y2 := 2 * uy - Y;
+      if CvKnown(m, c.cX, y2, p, c.cX, Y) then c.nUU := (y2 * m.cvW + c.cX) * bpp;
+    end;
+    if c.nL >= 0 then begin
+      leftX := (c.nL div bpp) mod m.cvW; x2 := 2 * leftX - c.cX;
+      if CvKnown(m, x2, Y, p, c.cX, Y) then c.nLL := (Y * m.cvW + x2) * bpp;
+    end;
+  end;
+  if c.nL >= 0 then L := m.cv[c.nL + k] else if c.nU >= 0 then L := m.cv[c.nU + k] else L := 0;
+  if c.nU >= 0 then U := m.cv[c.nU + k] else U := L;
+  if c.nR >= 0 then R := m.cv[c.nR + k] else R := L;
+  if c.nD >= 0 then D := m.cv[c.nD + k] else D := U;
+  if c.nUL >= 0 then UL := m.cv[c.nUL + k] else UL := U;
+  if c.nUU >= 0 then UU := m.cv[c.nUU + k] else UU := U;
+  if c.nLL >= 0 then LL := m.cv[c.nLL + k] else LL := L;
+  hR := Ord(c.nR >= 0); hD := Ord(c.nD >= 0);
+  if hR = 1 then a2 := (L + R + 1) shr 1 else a2 := Clamp255(L + U - UL);
+  if hD = 1 then a3 := (U + D + 1) shr 1 else a3 := U;
+  s4 := 0; a4 := 0;
+  if c.nL >= 0 then begin Inc(a4, L); Inc(s4); end;
+  if hR = 1 then begin Inc(a4, R); Inc(s4); end;
+  if c.nU >= 0 then begin Inc(a4, U); Inc(s4); end;
+  if hD = 1 then begin Inc(a4, D); Inc(s4); end;
+  if s4 > 0 then a4 := (a4 + s4 div 2) div s4 else a4 := 0;
+  cp := 0; ip := 0; dL := 0; dU := 0;
+  if k > 0 then begin
+    q := m.cv[c.me + k - 1];
+    cp := q; ip := c.a4prev[(k - 1) and 15];
+    if c.nL >= 0 then i1 := m.cv[c.nL + k - 1] else i1 := q;
+    if c.nU >= 0 then j1 := m.cv[c.nU + k - 1] else j1 := i1;
+    dL := q - i1; dU := q - j1;
+  end;
+  c.a4prev[k and 15] := a4;
+  dd := Abs(L - R) * hR + Abs(U - D) * hD + Abs(L - U);
+  if dd = 0 then act := 0 else if dd < 4 then act := 1 else if dd < 8 then act := 2
+  else if dd < 16 then act := 3 else if dd < 32 then act := 4 else if dd < 64 then act := 5
+  else if dd < 128 then act := 6 else act := 7;
+  npU := 0; npD := 0; cur := 0;
+  if bpp < 4 then nb := bpp else nb := 4;
+  for i := 0 to nb - 1 do begin
+    npU := npU shl 8; npD := npD shl 8;
+    if c.nU >= 0 then npU := npU or m.cv[c.nU + i];
+    if hD = 1 then npD := npD or m.cv[c.nD + i]
+    else if hR = 1 then npD := npD or m.cv[c.nR + i];
+  end;
+  for i := 0 to k - 1 do cur := (cur shl 8) or m.cv[c.me + i];
+  base[0] := Hash(k, Clamp255(U + dU), 3);
+  base[1] := Hash(k, Clamp255(L + dL), 5);
+  base[2] := Hash(k, Cardinal(Clamp255(2 * U - UU)) or (Cardinal(Clamp255(2 * L - LL)) shl 8), 7);
+  base[3] := Hash(PixelKey(k, cur), npU, 8);
+  base[4] := Hash(k, Cardinal(a2) or (Cardinal(hR) shl 8), 9);
+  base[5] := Hash(k, Cardinal(a3) or (Cardinal(hD) shl 8), 10);
+  base[6] := Hash(k, Cardinal(Clamp255(a4 + cp - ip)) or (Cardinal(cp - ip + 256) shl 8), 12);
+  base[7] := Hash(PixelKey(k, cur), npD, Cardinal(14 + hD));
+end;
+
 { One line of pixels, the Pascal reference of ppamodelc.c's ppam_row: the
   same arithmetic, step by step, so that both give the same stream. }
 procedure PascalRow(var m: TModel; var px: TPixels; row, prior, rb: SizeInt; y, y0, bandStart: SizeInt;
@@ -317,83 +439,88 @@ var
   np, cur, partial, h: Cardinal;
   value, expected, mbucket, j, node, dot, dot2, p, pm, bit, err, mexp, sp, sidx, lo, wt, pa, g, v, ws, ws2, byteV: Integer;
   apBase: SizeInt;
+  cs: TCanvasPos;
 begin
   bpp := px.bpp;
+  cs := Default(TCanvasPos);
   { the band's first line has none above: bands decode independently }
   hasPrior := y > y0;
   k := bpp - 1;
   for x := 0 to rb - 1 do begin
     Inc(k); if k = bpp then k := 0;
-    if x >= bpp then W := px.data[row + x - bpp] else W := 0;
-    if hasPrior then N := px.data[prior + x] else N := W;
-    if hasPrior and (x >= bpp) then NW := px.data[prior + x - bpp] else NW := N;
-    if hasPrior and (x + bpp < rb) then NE := px.data[prior + x + bpp] else NE := N;
-    grad := Clamp255(W + N - NW);
-    d := Abs(W - NW) + Abs(N - NW) + Abs(N - NE);
-    if d = 0 then act := 0 else if d < 4 then act := 1 else if d < 8 then act := 2
-    else if d < 16 then act := 3 else if d < 32 then act := 4 else if d < 64 then act := 5
-    else if d < 128 then act := 6 else act := 7;
-    avg := (W + N + 1) shr 1;
-    dW := 0; dN := 0; res2 := 0;
-    if k > 1 then begin
-      i := x - 2;
-      if i >= bpp then jj := px.data[row + i - bpp] else jj := 0;
-      if hasPrior then nd := px.data[prior + i] else nd := jj;
-      if hasPrior and (i >= bpp) then b := px.data[prior + i - bpp] else b := nd;
-      res2 := px.data[row + i] - Clamp255(jj + nd - b);
-    end;
-    if k > 0 then begin
-      i := x - 1;
-      res := px.data[row + i];
-      if i >= bpp then jj := px.data[row + i - bpp] else jj := 0;
-      if hasPrior then nd := px.data[prior + i] else nd := jj;
-      if hasPrior and (i >= bpp) then b := px.data[prior + i - bpp] else b := nd;
-      dW := res - jj;
-      dN := res - nd;
-      res := res - Clamp255(jj + nd - b);
-    end else res := 0;
-    base[0] := Hash(k, W, 1);
-    base[1] := Hash(k, N, 2);
-    base[2] := Hash(k, Clamp255(N + dN), 3);
-    base[3] := Hash(k, Cardinal(avg) + (Cardinal(Clamp255(NE)) shl 8), 4);
-    base[4] := Hash(k, Clamp255(W + dW), 5);
-    if hasPrior and (y > y0 + 1) then NN := px.data[prior - rb + x] else NN := N;
-    if x >= 2 * bpp then WW := px.data[row + x - 2 * bpp] else WW := W;
-    if k > 1 then v := (res + res2) div 2 else v := res;
-    base[5] := Hash(k, Cardinal(Clamp255(grad + v)) or (Cardinal(res2 + 256) shl 8), 7);
-    base[6] := Hash(k, Cardinal(Clamp255(2 * N - NN)) or (Cardinal(Clamp255(2 * W - WW)) shl 8), 8);
-    if px.info.depth = 16 then begin
-      s0 := x - (k and 1);
-      if s0 >= bpp then w16 := (px.data[row + s0 - bpp] shl 8) or px.data[row + s0 - bpp + 1] else w16 := 0;
-      if hasPrior then n16 := (px.data[prior + s0] shl 8) or px.data[prior + s0 + 1] else n16 := w16;
-      if hasPrior and (s0 >= bpp) then nw16 := (px.data[prior + s0 - bpp] shl 8) or px.data[prior + s0 - bpp + 1]
-      else nw16 := n16;
-      g16 := w16 + n16 - nw16;
-      if g16 < 0 then g16 := 0;
-      if g16 > 65535 then g16 := 65535;
-      a16 := (w16 + n16 + 1) shr 1;
-      if (k and 1) = 0 then begin
-        base[5] := Hash(k, g16 shr 4, 11);
-        base[6] := Hash(k, a16 shr 4, 12);
-      end else begin
-        hi := px.data[row + s0] shl 8; lg := g16 - hi; la := a16 - hi;
-        if lg < -1 then lg := -1;
-        if lg > 256 then lg := 256;
-        if la < -1 then la := -1;
-        if la > 256 then la := 256;
-        base[5] := Hash(k, lg + 1, 13);
-        base[6] := Hash(k, Cardinal(la + 1) or (Cardinal(lg + 1) shl 9), 14);
+    if m.cv <> nil then CanvasContexts(m, cs, bpp, x, k, base, act)
+    else begin
+      if x >= bpp then W := px.data[row + x - bpp] else W := 0;
+      if hasPrior then N := px.data[prior + x] else N := W;
+      if hasPrior and (x >= bpp) then NW := px.data[prior + x - bpp] else NW := N;
+      if hasPrior and (x + bpp < rb) then NE := px.data[prior + x + bpp] else NE := N;
+      grad := Clamp255(W + N - NW);
+      d := Abs(W - NW) + Abs(N - NW) + Abs(N - NE);
+      if d = 0 then act := 0 else if d < 4 then act := 1 else if d < 8 then act := 2
+      else if d < 16 then act := 3 else if d < 32 then act := 4 else if d < 64 then act := 5
+      else if d < 128 then act := 6 else act := 7;
+      avg := (W + N + 1) shr 1;
+      dW := 0; dN := 0; res2 := 0;
+      if k > 1 then begin
+        i := x - 2;
+        if i >= bpp then jj := px.data[row + i - bpp] else jj := 0;
+        if hasPrior then nd := px.data[prior + i] else nd := jj;
+        if hasPrior and (i >= bpp) then b := px.data[prior + i - bpp] else b := nd;
+        res2 := px.data[row + i] - Clamp255(jj + nd - b);
       end;
+      if k > 0 then begin
+        i := x - 1;
+        res := px.data[row + i];
+        if i >= bpp then jj := px.data[row + i - bpp] else jj := 0;
+        if hasPrior then nd := px.data[prior + i] else nd := jj;
+        if hasPrior and (i >= bpp) then b := px.data[prior + i - bpp] else b := nd;
+        dW := res - jj;
+        dN := res - nd;
+        res := res - Clamp255(jj + nd - b);
+      end else res := 0;
+      base[0] := Hash(k, W, 1);
+      base[1] := Hash(k, N, 2);
+      base[2] := Hash(k, Clamp255(N + dN), 3);
+      base[3] := Hash(k, Cardinal(avg) + (Cardinal(Clamp255(NE)) shl 8), 4);
+      base[4] := Hash(k, Clamp255(W + dW), 5);
+      if hasPrior and (y > y0 + 1) then NN := px.data[prior - rb + x] else NN := N;
+      if x >= 2 * bpp then WW := px.data[row + x - 2 * bpp] else WW := W;
+      if k > 1 then v := (res + res2) div 2 else v := res;
+      base[5] := Hash(k, Cardinal(Clamp255(grad + v)) or (Cardinal(res2 + 256) shl 8), 7);
+      base[6] := Hash(k, Cardinal(Clamp255(2 * N - NN)) or (Cardinal(Clamp255(2 * W - WW)) shl 8), 8);
+      if px.info.depth = 16 then begin
+        s0 := x - (k and 1);
+        if s0 >= bpp then w16 := (px.data[row + s0 - bpp] shl 8) or px.data[row + s0 - bpp + 1] else w16 := 0;
+        if hasPrior then n16 := (px.data[prior + s0] shl 8) or px.data[prior + s0 + 1] else n16 := w16;
+        if hasPrior and (s0 >= bpp) then nw16 := (px.data[prior + s0 - bpp] shl 8) or px.data[prior + s0 - bpp + 1]
+        else nw16 := n16;
+        g16 := w16 + n16 - nw16;
+        if g16 < 0 then g16 := 0;
+        if g16 > 65535 then g16 := 65535;
+        a16 := (w16 + n16 + 1) shr 1;
+        if (k and 1) = 0 then begin
+          base[5] := Hash(k, g16 shr 4, 11);
+          base[6] := Hash(k, a16 shr 4, 12);
+        end else begin
+          hi := px.data[row + s0] shl 8; lg := g16 - hi; la := a16 - hi;
+          if lg < -1 then lg := -1;
+          if lg > 256 then lg := 256;
+          if la < -1 then la := -1;
+          if la > 256 then la := 256;
+          base[5] := Hash(k, lg + 1, 13);
+          base[6] := Hash(k, Cardinal(la + 1) or (Cardinal(lg + 1) shl 9), 14);
+        end;
+      end;
+      np := 0; cur := 0;
+      p0 := x - k;
+      if bpp < 4 then nb := bpp else nb := 4;
+      for i := 0 to nb - 1 do begin
+        np := np shl 8;
+        if hasPrior then np := np or px.data[prior + p0 + i];
+      end;
+      for i := 0 to k - 1 do cur := (cur shl 8) or px.data[row + p0 + i];
+      base[7] := Hash(PixelKey(k, cur), np, 10);
     end;
-    np := 0; cur := 0;
-    p0 := x - k;
-    if bpp < 4 then nb := bpp else nb := 4;
-    for i := 0 to nb - 1 do begin
-      np := np shl 8;
-      if hasPrior then np := np or px.data[prior + p0 + i];
-    end;
-    for i := 0 to k - 1 do cur := (cur shl 8) or px.data[row + p0 + i];
-    base[7] := Hash(PixelKey(k, cur), np, 10);
 
     if enc <> nil then value := px.data[row + x] else value := 0;
     partial := 1;
@@ -462,6 +589,7 @@ begin
     end;
     byteV := Integer(partial and $FF);
     if dec <> nil then px.data[row + x] := byteV;
+    if m.cv <> nil then m.cv[cs.me + k] := byteV;
     if (mlen > 0) and (px.data[mptr] = byteV) then begin Inc(mlen); Inc(mptr); end else mlen := 0;
     if bpos + 1 - bandStart >= MIN_MATCH_LEN then begin
       h := MatchHash(px.data, bpos, MATCH_BITS);
@@ -485,7 +613,27 @@ begin
   CodeImageBand(px, 0, High(SizeInt), enc, dec);
 end;
 
+procedure CodeImageCore(var px: TPixels; firstRow, rows: SizeInt; enc: PArithEncoder; dec: PArithDecoder;
+  adam: Boolean); forward;
+
 procedure CodeImageBand(var px: TPixels; firstRow, rows: SizeInt; enc: PArithEncoder; dec: PArithDecoder);
+begin
+  CodeImageCore(px, firstRow, rows, enc, dec, False);
+end;
+
+function AdamFits(const px: TPixels): Boolean;
+begin
+  Result := (px.info.interlace = 1) and (px.info.depth in [8, 16]) and (Length(px.passes) = 7);
+end;
+
+procedure CodeImageAdam(var px: TPixels; enc: PArithEncoder; dec: PArithDecoder);
+begin
+  if not AdamFits(px) then raise Exception.Create('the Adam7 model takes interlaced images of 8- or 16-bit samples');
+  CodeImageCore(px, 0, High(SizeInt), enc, dec, True);
+end;
+
+procedure CodeImageCore(var px: TPixels; firstRow, rows: SizeInt; enc: PArithEncoder; dec: PArithDecoder;
+  adam: Boolean);
 var
   y0, y1: SizeInt;
   m: TModel;
@@ -520,6 +668,15 @@ begin
   ra.mtab := @m.mtab[0]; ra.mbits := MATCH_BITS;
   ra.mptr := @m.mptr; ra.mlen := @m.mlen; ra.mm := @m.mm[0];
   ra.sample16 := Ord(px.info.depth = 16);
+  m.cv := nil;
+  if adam then begin
+    m.cvW := px.info.width; m.cvH := px.info.height;
+    SetLength(m.cv, m.cvW * m.cvH * bpp);
+    ra.cv := @m.cv[0]; ra.cvW := m.cvW; ra.cvH := m.cvH;
+    ra.passOf := @AdamPassOf[0];
+    { the canvas has the contexts: no 16-bit ones of the slow model's }
+    ra.sample16 := 0;
+  end else ra.cv := nil;
   for pi_ := 0 to High(px.passes) do begin
     rb := px.passes[pi_].rowBytes;
     { a band of a non-interlaced image, or every line }
@@ -545,6 +702,10 @@ begin
       prevFilter := f;
       row := px.passes[pi_].first + y * rb;
       prior := row - rb;
+      if adam then begin
+        m.pass := pi_; m.yy := ADAM_Y0[pi_] + y * ADAM_DY[pi_];
+        ra.pass := pi_; ra.yy := m.yy;
+      end;
       if UseC then begin
         if rb = 0 then Continue;
         ra.row := @px.data[row];
@@ -572,6 +733,7 @@ begin
   end;
   finally
     GiveTables(m);
+    m.cv := nil;
   end;
 end;
 
@@ -680,7 +842,17 @@ begin
   end;
 end;
 
+procedure InitAdamPassOf;
+var i, x, y: Integer;
+begin
+  for i := 0 to 6 do
+    for y := 0 to 7 do
+      for x := 0 to 7 do
+        if (y mod ADAM_DY[i] = ADAM_Y0[i]) and (x mod ADAM_DX[i] = ADAM_X0[i]) then AdamPassOf[y * 8 + x] := i;
+end;
+
 initialization
+  InitAdamPassOf;
   UseC := GetEnvironmentVariable('PPA_NOC') <> '1';
   InitCriticalSection(PoolLock);
 finalization

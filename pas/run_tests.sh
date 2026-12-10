@@ -164,6 +164,13 @@ PPA_NOC=1 "$OUT/measure_static" "$PPA/tests/png" | tail -1 > "$OUT/static_pas.tx
 [ "$(sed 's/, encode .*, \([0-9]* failures\)/, \1/' "$OUT/static_c.txt")" = "$(sed 's/, encode .*, \([0-9]* failures\)/, \1/' "$OUT/static_pas.txt")" ] \
   || { echo "FAIL: the C and Pascal static models give different streams"; cat "$OUT/static_pas.txt"; exit 1; }
 for d in "${dirs[@]}"; do "$OUT/measure_static" "$d" | tail -1; done
+# the Adam7 model (CodeImageAdam): every interlaced sample back (tests/adam7: each
+# colour type of 8 and 16 bits, sizes with empty passes), the same streams from C and Pascal
+"$OUT/measure_model" "$PPA/tests/adam7" -a | tail -1 | tee "$OUT/adam_c.txt"
+grep -q '^11 images:.* 0 failures' "$OUT/adam_c.txt" || { echo "FAIL: the Adam7 model did not code the 11 samples"; exit 1; }
+PPA_NOC=1 "$OUT/measure_model" "$PPA/tests/adam7" -a | tail -1 > "$OUT/adam_pas.txt"
+[ "$(sed 's/, [0-9.]* s,/,/' "$OUT/adam_c.txt")" = "$(sed 's/, [0-9.]* s,/,/' "$OUT/adam_pas.txt")" ] \
+  || { echo "FAIL: the C and Pascal Adam7 models give different streams"; cat "$OUT/adam_pas.txt"; exit 1; }
 
 echo "== layer 6: the codec (every file compressed, verified, decompressed)"
 "$OUT/test_codec" "$PPA/tests/png" 14 | tail -1
@@ -180,6 +187,12 @@ PPA_TEST_LEVEL=1 "$OUT/test_codec" "$PPA/tests/png3" 7 | tail -1
 # each deflate stream rebuilt in segments on 4 threads (ppazlib's ParallelSlow), the small samples too
 PPA_TEST_PAR_BYTES=512 PPA_TEST_THREADS=4 "$OUT/test_codec" "$PPA/tests/png" 14 | tail -1
 PPA_TEST_MAX=1 PPA_TEST_BAND_BYTES=4096 PPA_TEST_BANDS_REVERSE=1 "$OUT/test_codec" "$PPA/tests/png" 14 | tail -1
+# interlaced images (tests/adam7): the default, --max (the Adam7 model where it takes
+# the image), --fast (never), and every one with it
+"$OUT/test_codec" "$PPA/tests/adam7" 11 | tail -1
+PPA_TEST_MAX=1 "$OUT/test_codec" "$PPA/tests/adam7" 11 | tail -1
+PPA_TEST_LEVEL=1 "$OUT/test_codec" "$PPA/tests/adam7" 11 | tail -1
+PPA_TEST_MODEL=adam "$OUT/test_codec" "$PPA/tests/adam7" 11 | tail -1
 for d in "${dirs[@]}"; do "$OUT/test_codec" "$d" 1 | tail -1; done
 
 echo "== layer 7: the .ppa file and the command"
@@ -193,6 +206,9 @@ $FPC -O3 -dPPA_FAST -dPJA_FAST -Fu"$PAS" -Fi"$PAS" -Fu"$PPA/vendor/pja/pas" -Fi"
 tail -1 "$OUT/damaged.txt"; grep -q ', 0 failures' "$OUT/damaged.txt"
 "$OUT/test_format_fast" "$PPA/tests/png3" > "$OUT/damaged3.txt" 2>&1 || { cat "$OUT/damaged3.txt"; exit 1; }
 tail -1 "$OUT/damaged3.txt"; grep -q ', 0 failures' "$OUT/damaged3.txt"
+# the Adam7 model's decoder on damaged streams (tests/adam7, each sample with it)
+PPA_TEST_MODEL=adam "$OUT/test_format_fast" "$PPA/tests/adam7" > "$OUT/damaged7.txt" 2>&1 || { cat "$OUT/damaged7.txt"; exit 1; }
+tail -1 "$OUT/damaged7.txt"; grep -q ', 0 failures' "$OUT/damaged7.txt"
 $FPC -O3 -dPPA_FAST -dPJA_FAST -Fu"$PAS" -Fi"$PAS" -Fu"$PPA/vendor/pja/pas" -Fi"$PPA/vendor/pja/pas" -Fo"$OUT/c" -FU"$OUT/cli" -o"$OUT/ppa" "$PAS/ppacli.pas" > "$OUT/fpc.log" 2>&1 \
   || { cat "$OUT/fpc.log"; exit 1; }
 (cd "$PPA" && sh pas/tests/cli.sh "$OUT/ppa" "$OUT/clitest")
