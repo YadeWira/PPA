@@ -212,7 +212,7 @@ with a prototype of each when the ZPAQL is written.
 ## Layer 6: the stream
 
 `ppacodec.Compress` takes a whole file. The stream is one version byte
-(`STREAM_VERSION`: 7 since 0.8.0, the Adam7 model, versions 4 to 6 the
+(`STREAM_VERSION`: 7 since 0.8.0, the Adam7 model and the 16-bit model, versions 4 to 6 the
 deflate recipes of libdeflate and zopfli (below); 3 since 0.3.0, each image's deflate recipe of any kind;
 2 since 0.1.1, the static model's 320 contexts; 1, PPA 0.1.0's; all still
 read; a file is written with the oldest version that holds it, never newer
@@ -678,9 +678,8 @@ pass before, or of this pass before it), and from those:
 Eight contexts, chosen by ablation from fourteen (eleven gave 1.7% less on
 interlaced images; eight keep the slow model's tables and vectors). The
 second weight set and nothing else follow the activity, from the same
-neighbours. Samples of 16 bits are coded as bytes with the same contexts
-(the slow model's 16-bit ones need the line above in the same pass).
-Interlaced images of 1, 2 and 4 bits keep the slow model.
+neighbours. Samples of 16 bits take the 16-bit model's form of these
+contexts (below). Interlaced images of 1, 2 and 4 bits keep the slow model.
 
 Measured on the interlaced images of the benchmark's sets and of the
 corpus (13 images, 8 and 16 bits), the model alone: 83.7% of the slow
@@ -695,6 +694,50 @@ images up to `INTERLACED_TRY_BYTES`, as before: a larger interlaced image
 takes the static model there), at `-1` never. A file holding an image of
 this model is a version 7 stream; every other file is written as before,
 so 0.7 reads it.
+
+## Layer 5, the 16-bit model (10/12/2026)
+
+The slow model coded 16-bit samples as bytes: of its eight contexts two
+looked at whole samples, and "the channel before", which carries a colour
+image's correlation, was the byte before: for a high byte, the low byte of
+the sample before, noise. On the 17 images of 16 bits FFS gathered (two
+real ones, Jupiter's and a chess board's, and 15 made from photos of the
+corpus: RGB and RGBA of 8 bits times 257, gray with low bytes of their own)
+a 16-bit RGB image cost 5 to 6% more than the same image in 8 bits, though
+its low bytes say nothing new, and Jupiter's low bytes 4.4 bits each
+(JPEG XL: 3.9).
+
+From stream version 7 (`MODEL16_VERSION`), an image of 16-bit samples has
+the slow model's contexts on whole samples, the channel before two bytes
+back:
+
+- the high byte: the high bytes of W, N, N and W corrected by the channel
+  before's change, the average of W and N (with NE's high byte), the
+  gradient corrected by the channel before's residual (with the residual's
+  class), 2N - NN with 2W - WW; the whole pixel above as before;
+- the low byte: the byte contexts of the slow model for W, N, and N and W
+  corrected by the byte before (its own high byte: a sample of 8 bits times
+  257, or close to it, is a low byte that follows its high one), and three
+  predictions taken relative to the high byte (the average, the corrected
+  gradient, 2N - NN with the average of W and NE), with the activity;
+- the activity on 16-bit differences;
+- an expected byte, an input of the mixer as the match model is (its
+  counters by state, while the bits so far agree): for the high byte, the
+  corrected gradient's; for the low byte, the high byte where W and N
+  repeat theirs, else what the gradient leaves once the high byte is known.
+
+On the canvas of the Adam7 model the same: the high byte's contexts on the
+neighbours' whole samples (the channel before's residual taken over the
+average of its own neighbours), the low byte's average relative to the high
+byte, the expected byte.
+
+Measured, the model alone: the 17 images of 16 bits 5,111,411 -> 4,925,902
+bytes (-3.6%), each smaller: RGB and RGBA -5 to -7.5% (a photo's 16-bit
+RGB now below its 8-bit form), gray -1 to -4%, Jupiter -3.3%; the 15
+interlaced ones with the Adam7 model 3,470,992 -> 3,408,387 (-1.8%, RGB
+-3%). Images of 8 bits code as before, and a version 6 stream as before
+(`measure_model -o`: the model of 0.1.0 to 0.7.x). A file with an image of
+16 bits that takes the slow model is a version 7 stream.
 
 ## Speed, first pass (31/10/2026)
 

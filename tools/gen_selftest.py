@@ -4,7 +4,7 @@ binary, and the .ppa each one has to give (doc/CLI.md, selftest). From PJA's
 tools/gen_selftest.py.
 
 Small files of tests/png (each colour type the models take, a palette, 16
-bits, Adam7, an APNG, an MNG, two JNG), some of them with a model forced
+bits, Adam7 with the fast and with the Adam7 model, an APNG, an MNG, two JNG), some of them with a model forced
 (PPA_TEST_MODEL: ppacodec.TestModel) so that the three models, each too
 slow or too costly to be chosen on a file this small, run too. The .ppa of
 each is the given ppa command's, with one thread, and with the stream kept
@@ -26,8 +26,8 @@ OUT = os.path.join(ROOT, 'pas', 'ppaselftest.inc')
 # (sample, the model forced: '' for the one ppa picks)
 SAMPLES = [('rgb8.png', ''), ('rgb8.png', 'static'), ('rgba8.png', 'fast'), ('gray8.png', 'static'),
            ('palette.png', ''), ('rgb16.png', ''), ('interlaced.png', 'fast'), ('apng3.png', ''),
-           ('anim.mng', ''), ('color.jng', ''), ('alpha.jng', '')]
-MODEL = {'': -1, 'slow': 1, 'fast': 3, 'static': 4}
+           ('anim.mng', ''), ('color.jng', ''), ('alpha.jng', ''), ('interlaced.png', 'adam')]
+MODEL = {'': -1, 'slow': 1, 'fast': 3, 'static': 4, 'adam': 5}
 
 
 def pas_bytes(name, b):

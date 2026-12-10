@@ -370,7 +370,7 @@ end;
   more than STATIC_LOSS percent larger than the fast one (drawings); then
   the slow one if it is SLOW_GAIN percent smaller than the fast one, else
   the fast one. Photographs take the static model. }
-function ChooseModel(var px: TPixels; slow, adam: Boolean): Integer;
+function ChooseModel(var px: TPixels; slow, adam: Boolean; maxVersion: Integer): Integer;
 var y0, rows, rb, h: SizeInt; e: TArithEncoder; sStatic, sFast, sSlow: SizeInt;
 begin
   Result := MODE_FAST;
@@ -398,7 +398,7 @@ begin
     if Int64(sSlow) * 100 < Int64(sFast) * (100 - SLOW_GAIN) then Result := MODE_ADAM;
     Exit;
   end;
-  e.Init; CodeImageBand(px, y0, rows, @e, nil); sSlow := Length(e.Finish);
+  e.Init; CodeImageBand(px, y0, rows, @e, nil, maxVersion); sSlow := Length(e.Finish);
   if Int64(sSlow) * 100 < Int64(sFast) * (100 - SLOW_GAIN) then Result := MODE_IMAGE;
 end;
 
@@ -450,7 +450,7 @@ begin
   if (model = MODE_IMAGE) or ((model in [MODE_FAST, MODE_STATIC]) and FastEligible(info)) or
      ((model = MODE_ADAM) and adam) then
     plan.mode := model
-  else if (level <> LEVEL_MAX) and FastEligible(info) then plan.mode := ChooseModel(plan.px, level <> LEVEL_FAST, adam)
+  else if (level <> LEVEL_MAX) and FastEligible(info) then plan.mode := ChooseModel(plan.px, level <> LEVEL_FAST, adam, maxVersion)
   else if adam then plan.mode := MODE_ADAM
   else plan.mode := MODE_IMAGE;
   Result := True;
@@ -498,7 +498,7 @@ var
     e.Init;
     if plans[jobs[k].s].mode = MODE_FAST then CodeImageFast(plans[jobs[k].s].px, jobs[k].firstRow, jobs[k].rows, @e, nil)
     else if plans[jobs[k].s].mode = MODE_ADAM then CodeImageAdam(plans[jobs[k].s].px, @e, nil)
-    else CodeImageBand(plans[jobs[k].s].px, jobs[k].firstRow, jobs[k].rows, @e, nil);
+    else CodeImageBand(plans[jobs[k].s].px, jobs[k].firstRow, jobs[k].rows, @e, nil, maxVersion);
     subs[k] := e.Finish;
   end;
 
@@ -511,6 +511,10 @@ var
       if plans[s].mode in IMAGE_MODES then begin
         Result := Max(Result, RecipeVersion(plans[s].recipe));
         if plans[s].mode = MODE_ADAM then Result := Max(Result, ADAM_VERSION);
+        { an image of 16-bit samples with the slow model: coded with the
+          16-bit model of the newest version allowed (CodeBand) }
+        if (plans[s].mode = MODE_IMAGE) and (plans[s].px.info.depth = 16) and (maxVersion >= MODEL16_VERSION) then
+          Result := Max(Result, MODEL16_VERSION);
       end;
   end;
 
@@ -905,7 +909,7 @@ var
     d.Init(Copy(stream, subPos[k + 1], subLen[k + 1]), 0);
     if modes[jobs[k].s] = MODE_FAST then CodeImageFast(pxs[jobs[k].s], jobs[k].firstRow, jobs[k].rows, nil, @d)
     else if modes[jobs[k].s] = MODE_ADAM then CodeImageAdam(pxs[jobs[k].s], nil, @d)
-    else CodeImageBand(pxs[jobs[k].s], jobs[k].firstRow, jobs[k].rows, nil, @d);
+    else CodeImageBand(pxs[jobs[k].s], jobs[k].firstRow, jobs[k].rows, nil, @d, stream[0]);
   end;
 
   procedure RebuildStream(k: SizeInt);

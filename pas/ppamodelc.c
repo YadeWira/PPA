@@ -61,7 +61,8 @@ typedef struct {
   intptr_t mbits;
   intptr_t *mptr, *mlen;
   ctr_t *mm;
-  intptr_t sample16;       /* 16-bit samples: two bytes each, high first */
+  intptr_t sample16;       /* 16-bit samples, two bytes each, high first: 1 the
+                              model of versions up to 6, 2 version 7's */
   intptr_t bandStart;      /* where the band starts in data: nothing before it is read */
   /* an Adam7 image coded whole on its canvas (the Adam7 model, MODE_ADAM):
      the image at full size, written as its bytes are coded, its width and
@@ -70,6 +71,9 @@ typedef struct {
   uint8_t *cv;
   intptr_t cvW, cvH, pass, yy;
   const uint8_t *passOf;
+  /* the 16-bit model (stream version 7: sample16 = 2): the counters of its
+     expected byte, [8 states][2] */
+  ctr_t *e16c;
 } rowargs_t;
 
 static inline uint32_t hash3(uint32_t a, uint32_t b, uint32_t c) {
@@ -100,6 +104,20 @@ static inline int clamp255(int v) { return v < 0 ? 0 : (v > 255 ? 255 : v); }
 
 /* Whether the canvas's pixel (x, y) is known when (X, Y) of pass p is
    coded: a pass before p's, or p's before it */
+#define V16(r, i) (((int)(r)[i] << 8) | (r)[(i) + 1])
+static inline int clamp16(int v) { return v < 0 ? 0 : v > 65535 ? 65535 : v; }
+/* a 16-bit sample of the canvas, its high byte at o */
+#define CV16(a, o) (((int)(a)->cv[o] << 8) | (a)->cv[(o) + 1])
+/* the rounded average of the neighbours known */
+static inline int avg4(int l, int r, int u, int d, int hl, int hr, int hu, int hd) {
+  int t = 0, n = 0;
+  if (hl) { t += l; n++; }
+  if (hr) { t += r; n++; }
+  if (hu) { t += u; n++; }
+  if (hd) { t += d; n++; }
+  return n > 0 ? (t + n / 2) / n : 0;
+}
+
 static inline int cv_known(const rowargs_t *a, intptr_t x, intptr_t y, int p, intptr_t X, intptr_t Y) {
   int q;
   if (x < 0 || y < 0 || x >= a->cvW || y >= a->cvH) return 0;
@@ -146,6 +164,7 @@ void ppam_row(rowargs_t *a) {
     int W, N, NW, NE, grad, avg, res, act;
     uint32_t base[NCTX], bkt[NCTX], idx[NCTX];
     int32_t st[NINP];
+    int e16 = -1, e16b = 0;
     for (int i = NIN; i < NINP; i++) st[i] = 0;
     if (++k == bpp) k = 0;
     if (a->cv) {
@@ -213,6 +232,62 @@ void ppam_row(rowargs_t *a) {
       base[5] = hash3((uint32_t)k, (uint32_t)a3 | ((uint32_t)hD << 8), 10);
       base[6] = hash3((uint32_t)k, (uint32_t)clamp255(a4 + cp - ip) | ((uint32_t)(cp - ip + 256) << 8), 12);
       base[7] = hash3((uint32_t)k * 0x1000193u ^ cur, npD, (uint32_t)(14 + hD));
+      if (a->sample16 == 2) {
+        /* 16-bit samples on the canvas: the high byte's contexts on whole
+           samples (the neighbours', the channel before's residual over the
+           average of its own); the low byte keeps the byte contexts above
+           (U + dU and L + dL there are the low byte after its high one) but
+           the average's, taken relative to the high byte; and the expected
+           byte, as in the line model */
+        const int lo = k & 1, c = k >> 1, sh = k - lo;
+        int L16 = oL >= 0 ? CV16(a, oL + sh) : (oU >= 0 ? CV16(a, oU + sh) : 0);
+        int U16 = oU >= 0 ? CV16(a, oU + sh) : L16;
+        int R16 = oR >= 0 ? CV16(a, oR + sh) : L16;
+        int D16 = oD >= 0 ? CV16(a, oD + sh) : U16;
+        int UL16 = oUL >= 0 ? CV16(a, oUL + sh) : U16;
+        int UU16 = oUU >= 0 ? CV16(a, oUU + sh) : U16;
+        int LL16 = oLL >= 0 ? CV16(a, oLL + sh) : L16;
+        int b2 = hR ? (L16 + R16 + 1) >> 1 : clamp16(L16 + U16 - UL16);
+        int b3 = hD ? (U16 + D16 + 1) >> 1 : U16;
+        int b4 = avg4(L16, R16, U16, D16, oL >= 0, hR, oU >= 0, hD);
+        int r1 = 0, dL1 = 0, dU1 = 0, d, p6;
+        if (c > 0) {
+          /* the channel before: its value against its own neighbours */
+          const intptr_t s1 = sh - 2;
+          int q = CV16(a, cself + s1);
+          int l1 = oL >= 0 ? CV16(a, oL + s1) : (oU >= 0 ? CV16(a, oU + s1) : 0);
+          int u1 = oU >= 0 ? CV16(a, oU + s1) : l1;
+          int rr1 = oR >= 0 ? CV16(a, oR + s1) : l1;
+          int dd1 = oD >= 0 ? CV16(a, oD + s1) : u1;
+          r1 = q - avg4(l1, rr1, u1, dd1, oL >= 0, hR, oU >= 0, hD);
+          dL1 = q - l1; dU1 = q - u1;
+        }
+        d = abs_i(L16 - R16) * hR + abs_i(U16 - D16) * hD + abs_i(L16 - U16);
+        act = d == 0 ? 0 : d < 16 ? 1 : d < 64 ? 2 : d < 256 ? 3 : d < 1024 ? 4 : d < 4096 ? 5 : d < 16384 ? 6 : 7;
+        p6 = clamp16(b4 + r1);
+        if (!lo) {
+          const uint32_t cl = c > 0 ? (r1 < -255 ? 0 : r1 > 255 ? 2 : 1) : 3;
+          base[0] = hash3((uint32_t)k, (uint32_t)clamp16(U16 + dU1) >> 8, 41);
+          base[1] = hash3((uint32_t)k, (uint32_t)clamp16(L16 + dL1) >> 8, 42);
+          base[2] = hash3((uint32_t)k, ((uint32_t)clamp16(2 * U16 - UU16) >> 8) | ((uint32_t)clamp16(2 * L16 - LL16) >> 8 << 8), 43);
+          base[4] = hash3((uint32_t)k, ((uint32_t)b2 >> 8) | ((uint32_t)hR << 8), 44);
+          base[5] = hash3((uint32_t)k, ((uint32_t)b3 >> 8) | ((uint32_t)hD << 8), 45);
+          base[6] = hash3((uint32_t)k, ((uint32_t)p6 >> 8) | (cl << 8), 46);
+          e16 = p6 >> 8;
+          e16b = 4 + (act > 3 ? 3 : act);
+        } else {
+          const int hb = a->cv[cself + sh];
+          const int fw = oL >= 0 && a->cv[oL + sh] == a->cv[oL + sh + 1];
+          const int fn = oU >= 0 && a->cv[oU + sh] == a->cv[oU + sh + 1];
+          int l6 = p6 - (hb << 8);
+          if (l6 < -1) l6 = -1;
+          if (l6 > 256) l6 = 256;
+          base[6] = hash3((uint32_t)k, (uint32_t)(l6 + 1) | ((uint32_t)act << 9), 56);
+          if (fw && fn) e16 = hb;
+          else e16 = (p6 >> 8) == hb ? (p6 & 255) : (p6 >> 8) > hb ? 255 : 0;
+          e16b = fw + 2 * fn;
+        }
+      }
     } else {
       W = xx >= bpp ? row[xx - bpp] : 0;
       N = hasPrior ? prior[xx] : W;
@@ -255,7 +330,7 @@ void ppam_row(rowargs_t *a) {
         base[5] = hash3((uint32_t)k, (uint32_t)clamp255(grad + (k > 1 ? (res + res2) / 2 : res)) | ((uint32_t)(res2 + 256) << 8), 7);
         base[6] = hash3((uint32_t)k, (uint32_t)clamp255(2 * N - NN) | ((uint32_t)clamp255(2 * W - WW) << 8), 8);
       }
-      if (a->sample16) {
+      if (a->sample16 == 1) {
         /* 16-bit samples: predicted as 16-bit values. The high byte by the
            prediction's top bits; the low one by what the prediction leaves
            once the high byte is known */
@@ -279,6 +354,69 @@ void ppam_row(rowargs_t *a) {
           if (la > 256) la = 256;
           base[5] = hash3((uint32_t)k, (uint32_t)(lg + 1), 13);
           base[6] = hash3((uint32_t)k, (uint32_t)(la + 1) | ((uint32_t)(lg + 1) << 9), 14);
+        }
+      }
+      if (a->sample16 == 2) {
+        /* 16-bit samples (version 7): the contexts on whole samples, a
+           channel two bytes back. The high byte by the predictions' high
+           bytes; the low one by what they leave once the high byte is known,
+           beside the byte contexts above, which see a low byte that follows
+           its high one (a sample of 8 bits times 257). And a byte expected,
+           as the match model's: the high byte of the gradient with the
+           channel before's residual; the low byte the high one where W and N
+           repeat it, else what the gradient leaves */
+        const int lo = k & 1, c = k >> 1;
+        const intptr_t s0 = xx - lo;
+        int w16 = s0 >= bpp ? V16(row, s0 - bpp) : 0;
+        int n16 = hasPrior ? V16(prior, s0) : w16;
+        int nw16 = (hasPrior && s0 >= bpp) ? V16(prior, s0 - bpp) : n16;
+        int ne16 = (hasPrior && s0 + bpp < rb) ? V16(prior, s0 + bpp) : n16;
+        int nn16 = (hasPrior && a->prior2) ? V16(a->prior2, s0) : n16;
+        int ww16 = s0 >= 2 * bpp ? V16(row, s0 - 2 * bpp) : w16;
+        int g16 = clamp16(w16 + n16 - nw16);
+        int d = abs_i(w16 - nw16) + abs_i(n16 - nw16) + abs_i(n16 - ne16);
+        int r1 = 0, dw1 = 0, dn1 = 0, P[8];
+        act = d == 0 ? 0 : d < 16 ? 1 : d < 64 ? 2 : d < 256 ? 3 : d < 1024 ? 4 : d < 4096 ? 5 : d < 16384 ? 6 : 7;
+        if (c > 0) {
+          /* the channel before: its change from W and N, its residual */
+          intptr_t i = s0 - 2;
+          int v = V16(row, i);
+          int j = i >= bpp ? V16(row, i - bpp) : 0;
+          int nd = hasPrior ? V16(prior, i) : j;
+          int b = (hasPrior && i >= bpp) ? V16(prior, i - bpp) : nd;
+          r1 = v - clamp16(j + nd - b); dw1 = v - j; dn1 = v - nd;
+        }
+        P[0] = w16; P[1] = n16; P[2] = clamp16(n16 + dn1); P[3] = (w16 + n16 + 1) >> 1;
+        P[4] = clamp16(w16 + dw1); P[5] = clamp16(g16 + r1); P[6] = clamp16(2 * n16 - nn16);
+        P[7] = (w16 + ne16 + 1) >> 1;
+        if (!lo) {
+          const uint32_t cl = c > 0 ? (r1 < -255 ? 0 : r1 > 255 ? 2 : 1) : 3;
+          base[0] = hash3((uint32_t)k, (uint32_t)P[0] >> 8, 21);
+          base[1] = hash3((uint32_t)k, (uint32_t)P[1] >> 8, 22);
+          base[2] = hash3((uint32_t)k, (uint32_t)P[2] >> 8, 23);
+          base[3] = hash3((uint32_t)k, ((uint32_t)P[3] >> 8) | ((uint32_t)(ne16 >> 8) << 12), 24);
+          base[4] = hash3((uint32_t)k, (uint32_t)P[4] >> 8, 25);
+          base[5] = hash3((uint32_t)k, ((uint32_t)P[5] >> 8) | (cl << 12), 26);
+          base[6] = hash3((uint32_t)k, ((uint32_t)P[6] >> 8) | ((uint32_t)clamp16(2 * w16 - ww16) >> 8 << 12), 27);
+          e16 = P[5] >> 8;
+          e16b = 4 + (act > 3 ? 3 : act);
+        } else {
+          const int hb = row[s0], fw = s0 >= bpp && row[s0 - bpp] == row[s0 - bpp + 1],
+                    fn = hasPrior && prior[s0] == prior[s0 + 1];
+          int L[8];
+          for (int i = 0; i < 8; i++) {
+            L[i] = P[i] - (hb << 8);
+            if (L[i] < -1) L[i] = -1;
+            if (L[i] > 256) L[i] = 256;
+            L[i]++;
+          }
+          /* base[0], [1], [2] and [4]: the byte contexts */
+          base[3] = hash3((uint32_t)k, (uint32_t)L[3] | ((uint32_t)act << 9), 34);
+          base[5] = hash3((uint32_t)k, (uint32_t)L[5] | ((uint32_t)act << 9), 36);
+          base[6] = hash3((uint32_t)k, (uint32_t)L[6] | ((uint32_t)L[7] << 9), 37);
+          if (fw && fn) e16 = hb;
+          else e16 = (g16 >> 8) == hb ? (g16 & 255) : (g16 >> 8) > hb ? 255 : 0;
+          e16b = fw + 2 * fn;
         }
       }
       {
@@ -321,6 +459,13 @@ void ppam_row(rowargs_t *a) {
         st[NCTX] = mexp ? sp : -sp;
       } else st[NCTX] = 0;
       st[NCTX + 1] = 256;
+      /* the 16-bit model's expected byte, while the bits so far agree */
+      int eexp = -1;
+      if (e16 >= 0 && ((uint32_t)(e16 | 256) >> (j + 1)) == partial) {
+        eexp = (e16 >> j) & 1;
+        int sp = stretch[(a->e16c[e16b * 2 + eexp].q ^ 0x8000) >> 4];
+        st[NCTX + 2] = eexp ? sp : -sp;
+      } else st[NCTX + 2] = 0;
       {
         /* two weight sets, by channel and by the area's activity, averaged */
         v4 s1 = {0, 0, 0, 0}, s2 = {0, 0, 0, 0}, sv, wv, pr;
@@ -398,6 +543,7 @@ void ppam_row(rowargs_t *a) {
         ctr_t *c = &a->mm[mbucket * 2 + mexp];
         ctr_update(c, (bit == mexp) ? 65535 : 1, recip, nmax);
       }
+      if (eexp >= 0) ctr_update(&a->e16c[e16b * 2 + eexp], (bit == eexp) ? 65535 : 1, recip, nmax);
       partial = partial * 2 + (uint32_t)bit;
     }
     if (!enc) row[xx] = (uint8_t)(partial & 0xFF);
