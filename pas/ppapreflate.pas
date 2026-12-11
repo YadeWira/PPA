@@ -953,25 +953,25 @@ begin
     if not ZopChoices(plain, recipe.zop, e) then Exit(False);
     PutFraming(recipe, e);
     stream := Encode(e);
-    Exit(True);
+    Exit(stream <> nil);
   end;
   if (recipe.kind = RECIPE_ENCODER) and (recipe.encoder = ENC_ZLIBNG) then begin
     if not ZngChoices(plain, recipe.zng, recipe.raw, e) then Exit(False);
     PutFraming(recipe, e);
     stream := Encode(e);
-    Exit(True);
+    Exit(stream <> nil);
   end;
   if (recipe.kind = RECIPE_ENCODER) and (recipe.encoder = ENC_LIBDEFLATE) then begin
     if not LdfChoices(plain, recipe.ldf, e) then Exit(False);
     PutFraming(recipe, e);
     stream := Encode(e);
-    Exit(True);
+    Exit(stream <> nil);
   end;
   if recipe.kind = RECIPE_ENCODER then begin
     if not MinizChoices(plain, recipe.mz, nil, not recipe.raw, e) then Exit(False);
     PutFraming(recipe, e);
     stream := Encode(e);
-    Exit(True);
+    Exit(stream <> nil);
   end;
   if recipe.kind = RECIPE_ZLIB then
     ZlibChoices(plain, recipe.prm, nil, e, threads, scratch)
@@ -981,7 +981,7 @@ begin
   end;
   PutFraming(recipe, e);
   stream := Encode(e);
-  Result := True;
+  Result := stream <> nil;
 end;
 
 { ---------------------------------------------------------------- codec stream version 2's fields }
@@ -1048,7 +1048,9 @@ begin
   repeat
     x := Get;
     if not ok then Exit(0);
-    if shift > 56 then begin ok := False; Exit(0); end;
+    { at most 9 bytes, and minimal: a last byte of 0 after another is a
+      longer form of a shorter number, refused (one encoding a number) }
+    if (shift > 56) or ((x = 0) and (shift > 0)) then begin ok := False; Exit(0); end;
     Result := Result or (QWord(x and 127) shl shift);
     Inc(shift, 7);
   until x < 128;
@@ -1060,10 +1062,13 @@ function ReadFramingBytes(var r: TIn; maxTail: QWord; var recipe: TDeflRecipe): 
 var flags: Byte; len: QWord;
 begin
   flags := r.Get;
-  if flags > 3 then Exit(rrBad);
+  { bare deflate has no Adler-32 (flags 3 refused) and no header (its bytes
+    0): what Parse records, one encoding a framing }
+  if flags > 2 then Exit(rrBad);
   recipe.raw := (flags and 1) <> 0;
   recipe.adlerOk := (flags and 2) <> 0;
   recipe.header[0] := r.Get; recipe.header[1] := r.Get; recipe.endPad := r.Get;
+  if recipe.raw and ((recipe.header[0] <> 0) or (recipe.header[1] <> 0)) then Exit(rrBad);
   len := r.GetVar(maxTail);
   if not r.ok or (len > QWord(Length(r.b) - r.pos)) then Exit(rrBad);
   recipe.tail := Copy(r.b, r.pos, len);

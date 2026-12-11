@@ -496,8 +496,8 @@ before the last (if two have it).
 
 All integers are bytes or varints (7 bits a byte, low first, the high bit
 set on all but the last; at most 9 bytes, a value above its field's range
-refused). PPA writes them minimal; the reader takes a longer form of the
-same value too.
+refused), minimal: a last byte of 0 after another is refused (since
+0.8.0; PPA has always written them so).
 
 ```
 byte    format              RECIPE_FORMAT = 2
@@ -559,9 +559,12 @@ kind 1:
     byte    kind            1..5
     ZE_PARAMS: byte  level | strategy << 4   1..9, 0..4
 framing (as codec stream version 2's):
-  byte    flags             1 bare deflate, 2 Adler-32 right; no other bit
-  byte    header[0], header[1]
-  byte    endPad
+  byte    flags             1 bare deflate, 2 Adler-32 right; 0..2 (bare
+                            deflate has no Adler-32)
+  byte    header[0], header[1]   0 and 0 for bare deflate
+  byte    endPad            the bits after the last block, below 2^k (k
+                            the bits to the byte boundary): a larger one
+                            refused by the rebuild
   varint  tail length       at most the caller's cap and the bytes left
   bytes   tail
 ```

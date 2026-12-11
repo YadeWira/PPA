@@ -95,7 +95,7 @@ function IsZlibHeader(const a: TBytes): Boolean;
 { The stream a -> z. raw: a bare deflate stream, no zlib header. maxPlain
   caps the bytes it may hold. Never raises on any input. }
 function Decode(const a: TBytes; raw: Boolean; maxPlain: SizeInt; out z: TZStream): TZResult;
-{ z -> the stream }
+{ z -> the stream; nil when z.endPad has bits past the byte boundary }
 function Encode(const z: TZStream): TBytes;
 
 type
@@ -718,6 +718,8 @@ var w: TDeflWriter; bi: SizeInt;
 begin
   WriterBegin(w, z);
   for bi := 0 to High(z.blocks) do WriterBlock(w, z, z.blocks[bi]);
+  { endPad must fit in the bits to the byte boundary (else nil: no stream) }
+  if z.endPad shr WriterEndPadBits(w) <> 0 then Exit(nil);
   Result := WriterFinish(w, z);
 end;
 

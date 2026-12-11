@@ -259,6 +259,8 @@ begin
   repeat
     if (p >= Length(b)) or (sh > 28) then Exit;
     c := b[p]; Inc(p);
+    { minimal, and within 32 bits: one encoding a number }
+    if ((c = 0) and (sh > 0)) or ((sh = 28) and (c > 15)) then Exit;
     v := v or (Cardinal(c and 127) shl sh);
     Inc(sh, 7);
   until c < 128;

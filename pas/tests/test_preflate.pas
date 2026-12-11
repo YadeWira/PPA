@@ -1533,6 +1533,55 @@ begin
   end;
 end;
 
+{ One encoding for each recipe (the freeze, 11/12/2026): a varint in a
+  longer form than the shortest, bare deflate with an Adler-32 or with
+  header bytes, an endPad with bits past the byte boundary: each refused }
+procedure CraftedCanonical;
+var plain, a, rb, rb2, back: TBytes; r, r2: TDeflRecipe; z: TZStream; i, k: Integer; pos: SizeInt;
+begin
+  SetLength(plain, 5000);
+  for i := 0 to High(plain) do plain[i] := (i * 7 + i div 13) and 255;
+  r := Default(TDeflRecipe);
+  r.kind := RECIPE_ZLIB;
+  r.prm.level := 6; r.prm.strategy := 0; r.prm.memLevel := 8; r.prm.wbits := 15;
+  r.header[0] := $78; r.header[1] := $9C; r.adlerOk := True;
+  if not Rebuild(plain, r, a) then begin Fail('canonical: the kind-0 recipe did not rebuild'); Exit; end;
+  rb := RecipeBytes(r);
+  pos := 0;
+  if (ReadRecipe(rb, pos, Length(plain), 0, r2) <> rrOk) or (pos <> Length(rb)) then Fail('canonical: the recipe was not read');
+  { the tail length, the last byte (0), as 80 00 }
+  if rb[High(rb)] <> 0 then Fail('canonical: the recipe does not end in a tail length of 0')
+  else begin
+    rb2 := Copy(rb); rb2[High(rb2)] := $80; SetLength(rb2, Length(rb2) + 1); rb2[High(rb2)] := 0;
+    pos := 0;
+    if ReadRecipe(rb2, pos, Length(plain), 0, r2) = rrOk then Fail('canonical: a varint of 80 00 was read');
+  end;
+  { bare deflate with an Adler-32 }
+  r2 := r; r2.raw := True; r2.adlerOk := True; r2.header[0] := 0; r2.header[1] := 0;
+  pos := 0;
+  if ReadRecipe(RecipeBytes(r2), pos, Length(plain), 0, r2) = rrOk then Fail('canonical: bare deflate with an Adler-32 was read');
+  { bare deflate with header bytes; without them, read }
+  r2 := r; r2.raw := True; r2.adlerOk := False;
+  pos := 0;
+  if ReadRecipe(RecipeBytes(r2), pos, Length(plain), 0, r2) = rrOk then Fail('canonical: bare deflate with header bytes was read');
+  r2 := r; r2.raw := True; r2.adlerOk := False; r2.header[0] := 0; r2.header[1] := 0;
+  pos := 0;
+  if ReadRecipe(RecipeBytes(r2), pos, Length(plain), 0, r2) <> rrOk then Fail('canonical: bare deflate was not read');
+  { endPad: its pad bits only }
+  if not Parse(a, dfZlib, 1 shl 20, z).Ok then begin Fail('canonical: the stream does not parse'); Exit; end;
+  for k := 0 to 7 do begin
+    r2 := r; r2.endPad := 1 shl k;
+    if Rebuild(plain, r2, back) then begin
+      { a pad bit: the stream with it must parse back to it }
+      if not Parse(back, dfZlib, 1 shl 20, z).Ok or (z.endPad <> r2.endPad) then
+        Fail(Format('canonical: endPad %d rebuilt a stream that does not hold it', [r2.endPad]));
+    end;
+  end;
+  { 8 bits never fit in the 0 to 7 to the boundary }
+  r2 := r; r2.endPad := 255;
+  if Rebuild(plain, r2, back) then Fail('canonical: an endPad of 255 rebuilt');
+end;
+
 procedure Crafted;
 var a, rb, back, plain: TBytes; z, zf: TZStream; r, r2: TDeflRecipe; i, k, v, n, kind: Integer; pos: SizeInt;
   st: TDeflStatus; fixedNotTaken: Integer; rr: TRecipeRead;
@@ -1647,6 +1696,7 @@ begin
   CraftedLibdeflate;
   CraftedZlibng;
   CraftedZopfli;
+  CraftedCanonical;
   if flips and (maxKindArg >= RECIPE_CORR) then begin FieldFlips; RankEscape; FarEscape; end;
 end;
 

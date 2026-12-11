@@ -269,7 +269,9 @@ begin
   repeat
     x := Get;
     if not ok then Exit(0);
-    if shift > 56 then begin ok := False; Exit(0); end;
+    { at most 9 bytes, and minimal: a last byte of 0 after another is a
+      longer form of a shorter number, refused (one encoding a number) }
+    if (shift > 56) or ((x = 0) and (shift > 0)) then begin ok := False; Exit(0); end;
     Result := Result or (QWord(x and 127) shl shift);
     Inc(shift, 7);
   until x < 128;

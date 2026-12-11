@@ -53,6 +53,13 @@ platforms with the C and the Pascal code (doc/PREFLATE.md, "The
 versioning rule"). A better predictor is a new kind or format, the old one
 kept.
 
+One encoding for each thing (from 0.8.0, Wira's decision of 11/12/2026,
+before the freeze): a varint in a longer form than the shortest (the
+structure, the recipes, the static model's tables, `PPAF`), bare deflate
+with an Adler-32 or header bytes, and a recipe's `endPad` with bits past
+the byte boundary are refused. No release ever wrote one, so every file
+they wrote still reads.
+
 `tests/ppa1/` holds `.ppa` files 0.1.0 wrote, one for each model, an APNG
 and a JNG, and `tests/ppa2/` to `tests/ppa7/` those of each later codec
 stream version, each written by the first release that writes it (every
@@ -73,7 +80,7 @@ same way.
 0.1.1): records 00 raw (a LEB128 length, 1 to 256 KiB, and the bytes), 01
 file (the file's size, 1 to 256 MiB, and its bare codec stream's length,
 at least 1 and below the size, both LEB128, then the stream), FF end. The
-reader takes LEB128 of up to 10 bytes, minimal or not. Record tags 02 to
+LEB128 is minimal, of up to 10 bytes (a longer form refused). Record tags 02 to
 FE are left for later records: a decoder that meets one stops with
 `PPA_E_VERSION`, as it does at a `PPAF` version past its own or at a file
 record whose codec stream is of a later version.

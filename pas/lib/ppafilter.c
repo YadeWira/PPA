@@ -382,6 +382,8 @@ static int rd_num(rd_t *r, uint64_t *v) {
   for (int sh = 0; sh < 64; sh += 7) {
     int b = rd_byte(r);
     if (b < 0) return 0;
+    /* minimal, and within 64 bits: one encoding a number */
+    if ((b == 0 && sh > 0) || (sh == 63 && b > 1)) return 0;
     *v |= (uint64_t)(b & 0x7F) << sh;
     if (!(b & 0x80)) return 1;
   }

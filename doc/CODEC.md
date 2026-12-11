@@ -315,9 +315,10 @@ stream of L bytes holds an image and bytes after it of at most 1,100 L +
 ### The stream, byte by byte
 
 What a decoder reads, in order (`ppacodec.Decompress`). Numbers marked
-*varint* are unsigned LEB128 (7 bits a byte, low first); PPA writes them
-minimal, and the reader takes a longer form of the same value too. `u32 BE`
-is 4 bytes, big-endian.
+*varint* are unsigned LEB128 (7 bits a byte, low first), minimal: a last
+byte of 0 after another (a longer form of a shorter number) is refused, as
+is a tenth byte (the static model's table varints: a sixth, or a fifth
+above 15). `u32 BE` is 4 bytes, big-endian.
 
 1. **Version**, one byte: 1 to 7. Above 7, a newer PPA's (refused before
    anything else is read); 0, damage.
