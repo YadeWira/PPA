@@ -71,8 +71,11 @@ build() {
 }
 
 # the seeds: each tests/png file (and each PNG-family file of the dirs given,
-# up to 64 KB, 40 of them) as a .ppa with each model, its bare stream, and a
-# PPAF stream of it among raw bytes; the command must be built (pas/build.sh: PPA_BIN)
+# up to 64 KB, 40 of them: tests/adam7 and tests/png3 for the Adam7 model
+# and the recipes) as a .ppa with each model (adam: an interlaced image's),
+# its bare stream, and a PPAF stream of it among raw bytes; the reference
+# .ppa files of every stream version; the command must be built
+# (pas/build.sh: PPA_BIN)
 seeds() {
   local ppa=${PPA_BIN:-$W/bin/ppa}
   if [ ! -x "$ppa" ]; then
@@ -83,7 +86,8 @@ seeds() {
   fi
   local S=$W/seeds; rm -rf "$S"; mkdir -p "$S/src" "$S/ppa" "$S/filter" "$S/filter_c" "$S/static_c" "$S/deflate"
   find "$PPA/tests/png" -maxdepth 1 -type f -exec cp {} "$S/src/" \;
-  cp "$PPA"/tests/ppa1/*.ppa "$S/ppa/"
+  # the reference files of every codec stream version (tests/ppa1 to ppa7)
+  for f in "$PPA"/tests/ppa[0-9]*/*.ppa; do cp "$f" "$S/ppa/$(basename "$(dirname "$f")")_$(basename "$f")"; done
   for d in "$@"; do
     find "$d" -type f -size -64k \( -iname '*.png' -o -iname '*.mng' -o -iname '*.jng' -o -iname '*.apng' \) | head -40 |
       while read -r f; do cp "$f" "$S/src/$(basename "$(dirname "$f")")_$(basename "$f")"; done
@@ -91,7 +95,7 @@ seeds() {
   local f b m
   for f in "$S"/src/*; do
     b=$(basename "$f")
-    for m in default static fast slow; do
+    for m in default static fast slow adam; do
       local t=$S/w; rm -rf "$t"; mkdir -p "$t"; cp "$f" "$t/$b"
       if [ $m = default ]; then (cd "$t" && "$ppa" a -q "$b" > /dev/null 2>&1) || true
       else (cd "$t" && PPA_TEST_MODEL=$m "$ppa" a -q "$b" > /dev/null 2>&1) || true; fi

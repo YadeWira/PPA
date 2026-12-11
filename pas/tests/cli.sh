@@ -83,6 +83,21 @@ for f in tests/ppa1/*.ppa; do
   [ -n "$o" ] && cmp -s "$o" "tests/png/$(basename "$o")" || fail "0.1.0's $b.ppa does not come back"
 done
 
+# the reference files of codec stream versions 2 to 7 (tests/mkref.sh:
+# each written by the first release that writes its version) still come
+# back, byte for byte
+mkdir -p "$W/ref"
+nref=0
+while IFS="$(printf '\t')" read -r ref src; do
+  [ "$ref" = ppa ] && continue
+  rm -rf "$W/ref"; mkdir -p "$W/ref"
+  "$PPA" x -q --output-dir="$W/ref" "tests/$ref" || fail "x of tests/$ref"
+  o=$(ls "$W/ref"/* 2>/dev/null | head -1)
+  [ -n "$o" ] && cmp -s "$o" "tests/$src" || fail "tests/$ref does not give tests/$src back"
+  nref=$((nref + 1))
+done < tests/pparef.tsv
+[ "$nref" -ge 24 ] || fail "only $nref reference files"
+
 # t: extract and verify, write nothing; a damaged one FAILED, status 1
 "$PPA" t "$W/in/rgb8.ppa" "$W/in/palette.ppa" | grep -c ': OK' | grep -q '^2$' || fail "t"
 before=$(ls "$W/in" | wc -l)
@@ -163,4 +178,4 @@ set +e
 set -e
 [ "$u1" -eq 2 ] && [ "$u2" -eq 2 ] && [ "$u3" -eq 2 ] && [ "$u4" -eq 2 ] && [ "$u5" -eq 2 ] && [ "$u6" -eq 2 ] \
   || fail "usage errors give $u1 $u2 $u3 $u4 $u5 $u6"
-echo "cli: $n files back, 0.1.0's files, -f, -n, the levels, list, a damaged file, an output that is its own input, usage, t, info, --json, --stats, report, a bug, --keep-corrupt, leftovers and selftest: 0 failures"
+echo "cli: $n files back, 0.1.0's files, $nref reference files of stream versions 2 to 7, -f, -n, the levels, list, a damaged file, an output that is its own input, usage, t, info, --json, --stats, report, a bug, --keep-corrupt, leftovers and selftest: 0 failures"

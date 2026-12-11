@@ -8,6 +8,10 @@ every later release. A format change therefore comes with a new version
 number in the format, and the reader keeps the old one.
 
 From 0.9.0 every format below is fixed, as PJA's are from its 0.9.0.
+Before it, in this order: reference files of every codec stream version
+(`tests/`), a fuzz of 24 hours, the documents read against the code, and
+last a round of speed and memory work (Wira's decision of 11/12/2026),
+while a change it needs can still go into the format.
 1.0.0 is the release that brings a 7-Zip method ID of PPA's own, once
 7-Zip gives one.
 
@@ -47,8 +51,12 @@ versioning rule"). A better predictor is a new kind or format, the old one
 kept.
 
 `tests/ppa1/` holds `.ppa` files 0.1.0 wrote, one for each model, an APNG
-and a JNG; `pas/tests/cli.sh` extracts them with every build, on the six
-platforms: a published version stays readable. 0 is never written; a
+and a JNG, and `tests/ppa2/` to `tests/ppa7/` those of each later codec
+stream version, each written by the first release that writes it (every
+model, recipe kind and encoder: `tests/README.md`, `tests/mkref.sh`);
+`pas/tests/cli.sh` extracts them with every build, on the six platforms,
+and compares them with the files they hold: a published version stays
+readable. 0 is never written; a
 version past the reader's own is refused as a newer PPA's. A JNG's JPEG
 carries PJA's codec stream, whose versions PJA keeps (its
 `doc/STABILITY.md`); one PPA's vendored PJA does not know is refused the
