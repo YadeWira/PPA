@@ -71,8 +71,8 @@ same_recipes "$OUT/pf_c.txt" "$OUT/pf_pas.txt"
 # the golden vectors (tests/recipes, tools/preflate/mkgolden.py): each
 # committed recipe gives its stream back, C and Pascal (.github/test.sh: on
 # every platform, 32 and 64 bits)
-"$OUT/test_preflate" "$PPA/tests/recipes" 85 -golden | tail -1
-PPA_NOC=1 "$OUT/test_preflate" "$PPA/tests/recipes" 85 -golden | tail -1
+"$OUT/test_preflate" "$PPA/tests/recipes" 97 -golden | tail -1
+PPA_NOC=1 "$OUT/test_preflate" "$PPA/tests/recipes" 97 -golden | tail -1
 # codec stream versions 3 to 6 (tests/png3: images other encoders wrote),
 # with maxVersion 6 (by default a file with an image of the slow model is
 # version 7): 2 of the 7 files are written in version 3, 1 (oxipng's:
@@ -120,14 +120,17 @@ if [ -d "$PF_CORPUS/zflow" ]; then
   # tried up to 64 KiB: those 9 kind 2 (one, s23, its variant 1)
   "$OUT/test_preflate" "$PF_CORPUS/png-synth" 34 -min2 9 -all013 -only .oxipng-o2-zopfli. -zop 65536 | tail -1
   # the PDA sample: at least the 568 streams the census's zlib with flushes
-  # rebuilt kind 0 or 1 (595), all 742 with a recipe (one miniz's and two
-  # libdeflate's kind 2, kind 3 the rest)
-  "$OUT/test_preflate" "$PF_CORPUS/pda" 742 -minok 742 -all013 -min2 3 -min3 144 -diffc | tail -1
+  # rebuilt kind 0 or 1 (595), all 742 with a recipe (one miniz's, two
+  # libdeflate's and 31 zlib-ng's kind 2, kind 3 the rest)
+  "$OUT/test_preflate" "$PF_CORPUS/pda" 742 -minok 742 -all013 -min2 34 -min3 113 -diffc | tail -1
+  # every PNG the study's zlib-ng 2.3.3 wrote (python-zlib-ng, levels 1, 6
+  # and 9): 35 kind 2's zlib-ng (M7; the other 5 zlib's, kinds 0 and 1)
+  "$OUT/test_preflate" "$PF_CORPUS/png-synth" 40 -min2 35 -all013 -only .zlibng- -nocrafted | tail -1
 fi
 if [ -d "$PF_CORPUS/raw" ]; then
   # bare deflate of the study's samples by 33 encoder settings: all with a
-  # recipe (miniz's 12 and libdeflate's 48: kind 2)
-  "$OUT/test_preflate" "$PF_CORPUS/raw" 101 -all013 -min2 60 -min3 24 | tail -1
+  # recipe (miniz's 12, libdeflate's 48 and zlib-ng's 9: kind 2)
+  "$OUT/test_preflate" "$PF_CORPUS/raw" 101 -all013 -min2 69 -min3 15 | tail -1
 fi
 
 echo "== layer 3: filtered lines <-> each line's filter and the image's bytes"

@@ -1,5 +1,5 @@
 /* memcpy, memmove, memset and memcmp for PPA's C that is not its own
-   (ppaldfc.c: libdeflate's compressor; ppazopc.c: zopfli's deflate), which
+   (ppaldfc.c: libdeflate's compressor; ppazopc.c: zopfli's deflate; ppazngc.c: zlib-ng's deflate), which
    the compiler still calls them for (a struct assigned whole, a length
    known only at run time): PPA's C needs no C runtime. Hidden where the
    object format allows it: nothing outside the program sees them.

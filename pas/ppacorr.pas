@@ -164,6 +164,11 @@ procedure SeqMiniz(const lens: array of Byte; total: Integer; var seq: array of 
   dynamic. }
 function LibdeflateTrees(const z: TZStream; bi: SizeInt): Boolean;
 
+{ The same with zlib's code lengths and code-length code (zlib's
+  build_tree, which zlib-ng's is): the quick test before ppazlibng tries
+  its parameters. }
+function ZlibTreesAre(const z: TZStream; bi: SizeInt): Boolean;
+
 implementation
 
 uses ppaarith, ppazlib, ppathreads;
@@ -1030,7 +1035,7 @@ begin
     FillChar(sf, SizeOf(sf), 0);
     { each element into a Word first: `clenSeq[i] and $1F` loads 4 bytes (ppadeflate's Encode) }
     for i := 0 to High(clenSeq) do begin w := clenSeq[i]; Inc(sf[w and $1F]); end;
-    ClenBy(TB_LIBDEFLATE, sf, cl);
+    ClenBy(tb, sf, cl);
     for i := 0 to 18 do if cl[i] <> clen[i] then Exit;
   end;
   Result := True;
@@ -1039,6 +1044,11 @@ end;
 function LibdeflateTrees(const z: TZStream; bi: SizeInt): Boolean;
 begin
   Result := TreesAre(TB_LIBDEFLATE, z, bi);
+end;
+
+function ZlibTreesAre(const z: TZStream; bi: SizeInt): Boolean;
+begin
+  Result := TreesAre(TB_ZLIB, z, bi);
 end;
 
 { run-length codings of lens[0..total-1] (both trees at once) into seq

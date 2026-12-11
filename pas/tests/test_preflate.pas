@@ -27,7 +27,10 @@
   recipe also made and rebuilt with the other code (C or Pascal: ppacorr's
   hot loops), which must give the same. -tsv FILE: a line per stream
   (file, stream, bytes, plain, kind, recipe bytes, analyse and rebuild
-  milliseconds). -flips: the kind-3 crafted cases too (below). -codec:
+  milliseconds). -flips: the kind-3 crafted cases too (below). -nocrafted:
+  the directory's streams only (the crafted cases are made from its kind-0
+  streams; where each of them is zlib's with Z_FIXED too once written with
+  fixed codes, as the zlib-ng samples', their check has nothing to show). -codec:
   also, per file, ppacodec.Compress by default (stream version 2, 3 when
   an image's recipe is of kind 1, 2 (miniz) or 3, 4 when of kind 2's
   libdeflate) and with maxVersion 2 (version 2, the very stream of the
@@ -55,7 +58,7 @@
 program test_preflate;
 {$I ../ppa.inc}
 uses {$ifdef UNIX} cthreads, {$endif} SysUtils, Classes, DateUtils, ppapng, ppadeflate, ppazlib, ppapreflate,
-  ppacodec, ppacorr, ppaminiz, ppalibdeflate, ppazopfli;
+  ppacodec, ppacorr, ppaminiz, ppalibdeflate, ppazopfli, ppazlibng;
 
 function ReadFile(const f: string): TBytes; var s: TFileStream;
 begin s := TFileStream.Create(f, fmOpenRead or fmShareDenyNone); try Result := nil; SetLength(Result, s.Size);
@@ -208,6 +211,10 @@ begin
     else if (r.kind = RECIPE_ENCODER) and (r.encoder = ENC_LIBDEFLATE) then
       Write(Format('  kind 2: libdeflate level %d variant %d%s  %d bytes', [r.ldf.level, r.ldf.variant,
         BoolToStr(r.raw, ' raw', ''), Length(a)]))
+    else if (r.kind = RECIPE_ENCODER) and (r.encoder = ENC_ZLIBNG) then
+      Write(Format('  kind 2: zlib-ng level %d strategy %d memLevel %d wbits %d finSep %d out %d/%d runs %d variant %d%s  %d bytes',
+        [r.zng.level, r.zng.strategy, r.zng.memLevel, r.zng.wbits, Ord(r.zng.finSep), r.zng.outMode, r.zng.outSize,
+         Length(r.zng.runs), r.zng.variant, BoolToStr(r.raw, ' raw', ''), Length(a)]))
     else if r.kind = RECIPE_ENCODER then
       Write(Format('  kind 2: miniz flags %x variant %d%s  %d bytes', [r.mz.flags, r.mz.variant, BoolToStr(r.raw, ' raw', ''),
         Length(a)]))
@@ -338,6 +345,23 @@ begin st := TFileStream.Create(f, fmCreate); try if Length(b) > 0 then st.WriteB
   platform, C and Pascal. The encoder's own recipe is counted (it may
   change from release to release; what a recipe gives may not).
   -writegolden: make each stream's recipe (once per format, then committed). }
+{ the runs a golden vector's name gives after -rows: SIZExCOUNT, joined by _ }
+function NameRows(const base: string): TZngRuns;
+var spec, t: string; k, x: Integer;
+begin
+  Result := nil;
+  spec := Copy(base, Pos('-rows', base) + 5, MaxInt);
+  while spec <> '' do begin
+    k := Pos('_', spec);
+    if k = 0 then begin t := spec; spec := ''; end
+    else begin t := Copy(spec, 1, k - 1); Delete(spec, 1, k); end;
+    x := Pos('x', t);
+    SetLength(Result, Length(Result) + 1);
+    Result[High(Result)].size := StrToInt(Copy(t, 1, x - 1));
+    Result[High(Result)].count := StrToInt(Copy(t, x + 1, MaxInt));
+  end;
+end;
+
 procedure Golden(const dir: string; write: Boolean; minimum: Integer);
 var
   files: TStringList; sr: TSearchRec; i: Integer; name, base, ext: string;
@@ -410,7 +434,13 @@ begin
     { a vector is never made again: only a stream without one gets its recipe }
     if write and FileExists(dir + '/' + base + '.recipe') then Continue;
     if write then begin
-      st := Analyze(a, framing, MAX_PLAIN, plain, r);
+      { a stream of libpng's feed: its rows in its name, as the codec
+        gives zlib-ng's search an image's rows }
+      if System.Pos('-rows', base) > 0 then begin
+        st := FindRecipe(a, z, r, RECIPE_KIND_LAST, 1, ENC_LAST, AnalyzeZopMax, ZOPV_LAST, NameRows(base));
+        plain := z.plain;
+      end else
+        st := Analyze(a, framing, MAX_PLAIN, plain, r);
       if st <> dsOk then begin Fail('golden: no recipe: ' + name); Continue; end;
       rb := RecipeBytes(r);
       WriteBytes(dir + '/' + base + '.recipe', rb);
@@ -435,8 +465,11 @@ begin
     end;
     rb2 := RecipeBytes(r);
     if not Same(rb2, rb) then Fail('golden: the recipe read back is written otherwise: ' + base + '.recipe');
-    { the encoder today }
-    if (Analyze(a, framing, MAX_PLAIN, plain, r) = dsOk) and Same(RecipeBytes(r), rb) then Inc(nSame);
+    { the encoder today (with the rows a libpng-fed stream's name gives) }
+    if System.Pos('-rows', base) > 0 then begin
+      if (FindRecipe(a, z, r, RECIPE_KIND_LAST, 1, ENC_LAST, AnalyzeZopMax, ZOPV_LAST, NameRows(base)) = dsOk) and
+        Same(RecipeBytes(r), rb) then Inc(nSame);
+    end else if (Analyze(a, framing, MAX_PLAIN, plain, r) = dsOk) and Same(RecipeBytes(r), rb) then Inc(nSame);
   end;
   files.Free;
   if write and not FileExists(dir + '/rgba8-zopfli~tree0.recipe') then Crafts;
@@ -1277,6 +1310,108 @@ begin
   end;
 end;
 
+{ zlib-ng's streams (ppazlibng: each level, both strategies of matches,
+  memLevel 8 and 9, and the feeds a recipe names: all at once; python-zlib-
+  ng's; CPython's blocks; libpng's rows) of bytes made here, zlib-framed:
+  each must come back as kind 2 (or kind 0 or 1 where zlib 1.3, or zlib
+  without TOO_FAR, gives the same bytes) with parameters that write the same bytes, never as zlib-ng's
+  with kind 2's encoders up to libdeflate (codec stream version 6); and a
+  recipe with runs cut anywhere refused, each value of each byte refused or
+  rebuilt, never raised on }
+procedure CraftedZlibng;
+const ROWS = 180; ROWB = 601;
+var plain, a, rb, back, raw, raw2: TBytes; z: TZStream; p: TZngParams; r, r2: TDeflRecipe; runs: TZngRuns;
+  i, j, v, kind, fd, nOk: Integer; x: LongWord; st: TDeflStatus; pos: SizeInt; rr: TRecipeRead; damaged: Boolean;
+  name: string;
+begin
+  if maxKindArg < RECIPE_ENCODER then Exit;
+  { an image's filtered rows: a photo's gradients and noise }
+  SetLength(plain, ROWS * ROWB);
+  x := 2026;
+  for i := 0 to ROWS - 1 do begin
+    plain[i * ROWB] := 1 + i mod 2;
+    for j := 1 to ROWB - 1 do begin
+      {$push}{$Q-}{$R-} x := x * 1103515245 + 12345; {$pop}
+      plain[i * ROWB + j] := ((j * 3 + i * 2) shr 3 + (x shr 28)) and 255;
+    end;
+  end;
+  SetLength(runs, 1); runs[0].count := ROWS; runs[0].size := ROWB;
+  damaged := False; nOk := 0;
+  p.variant := ZNGV_21; p.wbits := 15;
+  for i := 1 to 9 do
+    for fd := 0 to 4 do begin
+      if (fd > 0) and not (i in [1, 5, 6]) then Break;
+      p.level := i; p.strategy := 0; p.memLevel := 8; p.finSep := False; p.outMode := ZNG_OUT_ALL; p.outSize := 0;
+      p.runs := nil;
+      case fd of
+        1: begin p.finSep := True; p.outMode := ZNG_OUT_DOUBLE; p.outSize := ZNG_PYTHON_OUT; end;
+        2: begin p.finSep := True; p.outMode := ZNG_OUT_BLOCKS; end;
+        3: begin p.finSep := True; p.outMode := ZNG_OUT_FIXED; p.outSize := ZNG_LIBPNG_OUT; p.runs := runs; end;
+        4: begin p.memLevel := 9; p.strategy := 1; end;
+      end;
+      if i in [7, 8] then begin p.memLevel := 9; p.strategy := 1; end;
+      name := Format('crafted zlib-ng level %d feed %d', [i, fd]);
+      if not ZngDeflate(plain, p, False, a) then begin Fail(name + ': not made'); Continue; end;
+      st := CheckStream(a, dfZlib, name, kind);
+      { (libpng's feed is found only with the rows, which the codec gives) }
+      if (st <> dsOk) or ((fd <> 3) and not (kind in [RECIPE_ZLIB, RECIPE_ZLIB_FLOW, RECIPE_ENCODER])) then
+        Fail(Format('%s: not kind 2 (kind %d)', [name, kind]));
+      if not Parse(a, dfZlib, MAX_PLAIN, z).Ok then Continue;
+      if FindRecipe(a, z, r, maxKindArg, 1, ENC_LAST, 0, ZOPV_LAST, runs) <> dsOk then begin
+        Fail(name + ': no recipe'); Continue;
+      end;
+      { (zlib's, or zlib's without TOO_FAR, as zlib-ng at 6 to 9 often is: kind 1) }
+      if r.kind in [RECIPE_ZLIB, RECIPE_ZLIB_FLOW] then Continue;
+      Inc(nOk);
+      if (r.kind <> RECIPE_ENCODER) or (r.encoder <> ENC_ZLIBNG) then begin
+        Fail(Format('%s: kind %d, not zlib-ng''s', [name, r.kind])); Continue;
+      end;
+      { (the deflate data: the zlib header, the framing's, gives the level the program asked for) }
+      if not ZngDeflate(plain, r.zng, True, raw) or not ZngDeflate(plain, p, True, raw2) or not Same(raw, raw2) then
+        Fail(Format('%s: its parameters (level %d strategy %d memLevel %d wbits %d finSep %d out %d/%d runs %d) ' +
+          'write other bytes (%d, %d)', [name, r.zng.level, r.zng.strategy, r.zng.memLevel, r.zng.wbits,
+          Ord(r.zng.finSep), r.zng.outMode, r.zng.outSize, Length(r.zng.runs), Length(raw), Length(raw2)]));
+      { kind 2's encoders up to libdeflate (codec stream version 6): never zlib-ng's }
+      if (FindRecipe(a, z, r2, maxKindArg, 1, ENC_LIBDEFLATE) = dsOk) and (r2.kind = RECIPE_ENCODER) and
+        (r2.encoder = ENC_ZLIBNG) then Fail(name + ': zlib-ng''s recipe with the encoders up to libdeflate');
+      if RecipeVersion(r) <> 7 then Fail(name + ': not recipe version 7');
+      if not damaged and (Length(r.zng.runs) > 0) then begin
+        damaged := True;
+        rb := RecipeBytes(r);
+        for v := 0 to Length(rb) - 1 do begin
+          pos := 0;
+          if ReadRecipe(Copy(rb, 0, v), pos, Length(plain), Length(a), r2) = rrOk then
+            Fail('a cut zlib-ng recipe was read: ' + IntToStr(v));
+        end;
+        for j := 0 to Length(rb) - 1 do
+          for v := 0 to 255 do begin
+            a := Copy(rb, 0, Length(rb));
+            a[j] := v;
+            pos := 0;
+            try
+              rr := ReadRecipe(a, pos, Length(plain), 100000, r2);
+              if (rr = rrOk) and not RecipeValid(r2) then Fail('a zlib-ng recipe read out of range');
+              if rr = rrOk then Rebuild(plain, r2, back);
+            except
+              on e: Exception do Fail('damaged zlib-ng recipe raised ' + e.ClassName);
+            end;
+          end;
+        r2 := r; r2.zng.variant := ZNGV_LAST + 1;
+        if Rebuild(plain, r2, back) then Fail('a zlib-ng recipe of an unknown variant rebuilt');
+        r2 := r; r2.zng.level := 0;
+        if Rebuild(plain, r2, back) then Fail('a zlib-ng recipe of level 0 rebuilt');
+        r2 := r; r2.zng.outMode := ZNG_OUT_LAST + 1;
+        if Rebuild(plain, r2, back) then Fail('a zlib-ng recipe of an unknown out mode rebuilt');
+        r2 := r; r2.zng.runs := Copy(r.zng.runs); r2.zng.runs[0].count := ROWS + 1;
+        if Rebuild(plain, r2, back) then Fail('a zlib-ng recipe of more rows than its bytes rebuilt');
+        r2.zng.runs[0].count := ROWS - 1;
+        if Rebuild(plain, r2, back) then Fail('a zlib-ng recipe of fewer rows than its bytes rebuilt');
+      end;
+    end;
+  if not damaged then Fail('crafted zlib-ng: no recipe with rows');
+  if nOk < 12 then Fail(Format('crafted zlib-ng: %d kind-2 recipes, fewer than 12', [nOk]));
+end;
+
 { zopfli's streams (its deflate with 15, 5 and 1 iterations, with and
   without block splitting) of bytes made here, zlib-framed: each must come
   back as kind 2's zopfli with options that write the same bytes, never
@@ -1445,8 +1580,9 @@ begin
       if zf.blocks[i].btype = btDynamic then zf.blocks[i].btype := btFixed;
     a := Encode(zf);
     st := CheckStream(a, dfAuto, 'crafted: fixed codes ' + IntToStr(k), kind);
-    { zlib's choices but with fixed codes: kinds 0 and 1 cannot, kind 3 can }
-    if (st = dsNotTaken) or ((st = dsOk) and (kind = RECIPE_CORR)) then Inc(fixedNotTaken)
+    { zlib's choices but with fixed codes: kinds 0 and 1 cannot, kind 3 can
+      (and kind 2: zlib-ng's level 1, deflate_quick, writes fixed codes) }
+    if (st = dsNotTaken) or ((st = dsOk) and (kind in [RECIPE_ENCODER, RECIPE_CORR])) then Inc(fixedNotTaken)
     else if st = dsNotDeflate then Fail('fixed codes: not deflate');
     if (maxKindArg >= RECIPE_CORR) and (st <> dsOk) then Fail('fixed codes: no recipe');
     { the same stream with bytes after it, and with a wrong Adler-32: kind 0,
@@ -1509,13 +1645,14 @@ begin
   DamagedFlows;
   CraftedMiniz;
   CraftedLibdeflate;
+  CraftedZlibng;
   CraftedZopfli;
   if flips and (maxKindArg >= RECIPE_CORR) then begin FieldFlips; RankEscape; FarEscape; end;
 end;
 
 var
   files: TStringList; sr: TSearchRec; dir, name, ext, only: string; i, minimum, min1, minOk, minV3, minV4, minV5, minV6, kind: Integer;
-  all0, none0, all01, all013, codec: Boolean; min3, min2: Integer; tsvName: string;
+  all0, none0, all01, all013, codec, noCrafted: Boolean; min3, min2: Integer; tsvName: string;
   d: TBytes; p: TPng; s: SizeInt; st: TDeflStatus; t0: TDateTime; framing: TDeflFraming;
   dirStreams, dirBytes0, dirBytes1, dirKind0, dirKind1, dirNotTaken, dirNotDeflate: Int64;
   dirKind3, dirBytes3, dirRecipe3, dirKind2, dirBytes2: Int64;
@@ -1545,7 +1682,7 @@ begin
       Halt(0);
     end;
   all0 := False; none0 := False; all01 := False; all013 := False; codec := False; verbose := False; min1 := 0; minOk := 0; minV3 := 0; minV4 := 0; minV5 := 0; minV6 := 0;
-  only := ''; min3 := 0; min2 := 0; tsvName := ''; diffc := False; flips := False;
+  only := ''; min3 := 0; min2 := 0; tsvName := ''; diffc := False; flips := False; noCrafted := False;
   for i := 2 to ParamCount do
     if ParamStr(i) = '-all0' then all0 := True
     else if ParamStr(i) = '-none0' then none0 := True
@@ -1554,6 +1691,7 @@ begin
     else if ParamStr(i) = '-max01' then maxKindArg := RECIPE_ZLIB_FLOW
     else if ParamStr(i) = '-diffc' then diffc := True
     else if ParamStr(i) = '-flips' then flips := True
+    else if ParamStr(i) = '-nocrafted' then noCrafted := True
     else if (ParamStr(i) = '-min3') and (i < ParamCount) then min3 := StrToInt(ParamStr(i + 1))
     else if (ParamStr(i) = '-min2') and (i < ParamCount) then min2 := StrToInt(ParamStr(i + 1))
     else if (ParamStr(i) = '-tsv') and (i < ParamCount) then tsvName := ParamStr(i + 1)
@@ -1614,7 +1752,7 @@ begin
   if tsvOn then CloseFile(tsv);
   tsvOn := False;
   Writeln(Format('recipes %.16x', [recipeHash]));
-  try
+  if not noCrafted then try
     Crafted;
   except
     on e: Exception do Fail('crafted cases: ' + e.ClassName + ': ' + e.Message);

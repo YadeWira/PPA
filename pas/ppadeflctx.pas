@@ -151,7 +151,7 @@ begin
     if FindRecipe(a, z, r, RECIPE_KIND_LAST, 1, ENC_LAST, ZOP_MAX_BY_LEVEL[level]) <> dsOk then
       Exit(DC_NOT_TAKEN);
     havePrev := (r.kind = RECIPE_ZLIB) or
-      ((r.kind = RECIPE_ENCODER) and (r.encoder in [ENC_MINIZ, ENC_LIBDEFLATE]));
+      ((r.kind = RECIPE_ENCODER) and (r.encoder in [ENC_MINIZ, ENC_LIBDEFLATE, ENC_ZLIBNG]));
     if havePrev then prev := r;
   end;
   rb := RecipeBytes(r);

@@ -153,7 +153,7 @@ function DecompressEx(const stream: TBytes; maxOut: Int64; out data: TBytes; out
 
 implementation
 
-uses Math, ppapng, ppadeflate, ppazlib, ppapreflate, ppazopfli, ppapixels, ppaarith, ppamodel, ppafast, ppastatic, ppathreads, ppastage,
+uses Math, ppapng, ppadeflate, ppazlib, ppapreflate, ppazopfli, ppazlibng, ppapixels, ppaarith, ppamodel, ppafast, ppastatic, ppathreads, ppastage,
   pjablake3, pjacodec, pjamodel, pjav7;
 
 const
@@ -417,7 +417,8 @@ end;
 { kind 2's encoders a stream version holds }
 function MaxRecipeEncoder(streamVer: Integer): Integer;
 begin
-  if streamVer >= 5 then Result := ENC_ZOPFLI
+  if streamVer >= 7 then Result := ENC_ZLIBNG
+  else if streamVer >= 5 then Result := ENC_ZOPFLI
   else if streamVer >= 4 then Result := ENC_LIBDEFLATE
   else Result := ENC_MINIZ;
 end;
@@ -426,6 +427,24 @@ end;
   (-1: TestModel's, which is -1 outside the tests); maxVersion: the newest
   stream version Compress may write; threads: the recipe search's (the same
   plan with any) }
+{ the pieces a program that deflates an image a filtered row at a time
+  (libpng) gives deflate: each pass's rows, the passes with none left out }
+function RowRuns(const px: TPixels): TZngRuns;
+var k, n: SizeInt;
+begin
+  Result := nil;
+  n := 0;
+  SetLength(Result, Length(px.passes));
+  for k := 0 to High(px.passes) do
+    with px.passes[k] do
+      if (width > 0) and (height > 0) and (rowBytes + 1 <= ZNG_SIZE_MAX) and (height <= ZNG_SIZE_MAX) then begin
+        Result[n].count := height;
+        Result[n].size := rowBytes + 1;
+        Inc(n);
+      end;
+  SetLength(Result, n);
+end;
+
 function PlanImage(const p: TPng; s: SizeInt; model, maxVersion, threads, level: Integer; out plan: TStreamPlan): Boolean;
 var info: TImageInfo; a: TBytes; adam: Boolean;
 begin
@@ -443,7 +462,7 @@ begin
     stream version the caller allows can hold (kind 0 is looked for
     first: a file of zlib's streams stays a version 2 stream) }
   if FindRecipe(a, plan.z, plan.recipe, MaxRecipeKind(maxVersion), threads, MaxRecipeEncoder(maxVersion),
-    ZOP_MAX_BY_LEVEL[level], MaxZopVariant(maxVersion)) <> dsOk then Exit;
+    ZOP_MAX_BY_LEVEL[level], MaxZopVariant(maxVersion), RowRuns(plan.px)) <> dsOk then Exit;
   if RecipeVersion(plan.recipe) > maxVersion then Exit;
   { a model given takes every image it can (ChooseModel's trials skipped) }
   adam := (maxVersion >= ADAM_VERSION) and AdamFits(plan.px);

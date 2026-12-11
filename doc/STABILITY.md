@@ -37,7 +37,7 @@ extension. A version past 1 is a newer PPA's.
 | 4 | 0.4.0 | 0.4.0 and later | version 3, and kind 2's libdeflate (encoder 2: oxipng's streams, rebuilt by libdeflate's own compressor at their level); written only when an image's recipe is libdeflate's, so 0.3.0 reads every other file 0.4.0 writes |
 | 5 | 0.5.0 | 0.5.0 and later | version 4, and kind 2's zopfli (encoder 3: zopflipng's and advpng -z4's streams, rebuilt by zopfli's own deflate with their options; at the default level only for images of up to 64 KiB of bytes); written only when an image's recipe is zopfli's, so 0.4.0 reads every other file |
 | 6 | 0.6.0 | 0.6.0 and later | version 5, and zopfli's variant 1, the Rust port (oxipng's `--zopfli`: the zopfli crate 0.8, whose optimal pass differs from 1.0.3's in three places); written only when an image's recipe is that variant, so 0.5.0 reads every other file |
-| 7 | 0.8.0 | 0.8.0 and later | version 6, and the Adam7 model (an interlaced image of 8- or 16-bit samples coded on the whole image as far as it is known, `MODE_ADAM`), and the slow model's second form (16-bit samples: contexts on whole samples and an expected byte, with the slow or the Adam7 model; 8 bits or fewer: two expected bytes); written when an image takes the slow or the Adam7 model, so 0.6.0 reads the files of the static and the fast models |
+| 7 | 0.8.0 | 0.8.0 and later | version 6, and the Adam7 model (an interlaced image of 8- or 16-bit samples coded on the whole image as far as it is known, `MODE_ADAM`), and the slow model's second form (16-bit samples: contexts on whole samples and an expected byte, with the slow or the Adam7 model; 8 bits or fewer: two expected bytes), and kind 2's zlib-ng (encoder 4: Fedora's zlib, python-zlib-ng and the programs over them, rebuilt by zlib-ng's own deflate with their parameters and the way they fed it: libpng's rows, Python's output blocks); written when an image takes the slow or the Adam7 model or its recipe is zlib-ng's, so 0.6.0 reads the files of the static and the fast models whose recipes are not zlib-ng's |
 
 A recipe format, once a stream PPA wrote holds it, gives the same deflate
 stream for every recipe it accepts, forever: `tests/recipes/` holds
@@ -68,7 +68,7 @@ does not know as an error.
 
 The recipes of `ppa_deflate_analyze` (since 0.7.0, one deflate stream at a
 time): a version byte, the codec stream version that holds the recipe's
-encoder (3 to 6), then `RecipeBytes` (format 2, `PREFLATE.md`) with no
+encoder (3 to 7), then `RecipeBytes` (format 2, `PREFLATE.md`) with no
 tail. They follow the codec stream's rule: every later release rebuilds
 them bit for bit, and a recipe of a version past its own is
 `PPA_E_VERSION`.

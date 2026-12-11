@@ -44,7 +44,9 @@ a family of recompressors that share its byte-for-byte rule:
   its parameters (flushes too), miniz's from its flags, libdeflate's and
   oxipng's from their level, zopfli's (zopflipng, advpng -z4, oxipng
   --zopfli) from its iterations (up to 64 KiB at the default level, any at
-  `-3`), and any other encoder's from a predictor and a few corrections.
+  `-3`), zlib-ng's (Fedora's zlib, python-zlib-ng) from its parameters and
+  how the program fed it, and any other encoder's from a predictor and a
+  few corrections.
 - **APNG**: every frame's stream, the same way.
 - **MNG**: the PNG and JNG images it embeds.
 - **JNG**: its JPEG through [PJA](https://github.com/YadeWira/PJA)'s codec.

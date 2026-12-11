@@ -84,3 +84,15 @@ runs-zrk2-i15.zlib	runs	30000	7316	zoprs runs 15
 runs-zrk2-i10.raw	runs	30000	7310	zoprs runs 10 raw
 runs-zrk2-i20.raw	runs	30000	7308	zoprs runs 20 raw
 runs-zrk2-i10-badadler-tail.zlib	runs	30000	7320	runs-zrk2-i10.raw in a zlib frame, Adler-32 xor 1, 4 bytes after
+text-zngk2-L1-pyobj.raw	text	51925	28649	python-zlib-ng compressobj(1, -15)
+photo-zngk2-L6-pyobj.zlib	photo	90150	44465	python-zlib-ng compressobj(6, 15)
+mixed-zngk2-L5-pyone.zlib	mixed	88496	63555	python-zlib-ng compress(5, 15)
+bin-zngk2-L9.raw	bin	30000	13024	python-zlib-ng compress(9, -15)
+text-zngk2-L3.raw	text	51925	20617	python-zlib-ng compress(3, -15)
+text-zngk2-L7-m9-filtered.zlib	text	51925	20636	python-zlib-ng compressobj(7, 15, 9, Z_FILTERED)
+photo2-zngk2-L6-cpyobj.raw	photo2	140580	69150	CPython 3.13 zlib (zlib-ng 2.3.3 as zlib) compressobj(6, -15)
+mixed-zngk2-L1-cpyone.zlib	mixed	88496	74031	CPython 3.13 zlib (zlib-ng 2.3.3 as zlib) compress(1, 15)
+photo-zngk2-L6-png-rows601x150.zlib	photo	90150	44482	zngpng photo 6 0 15 8 8192 150:601
+drawing-zngk2-L1-png-rows241x160.zlib	drawing	38560	1282	zngpng drawing 1 0 15 8 8192 160:241
+mixed-zngk2-L5-png-rows97x20_193x40_1009x78_134x1.zlib	mixed	88496	66104	zngpng mixed 5 1 15 9 8192 20:97 40:193 78:1009 1:134
+text-zngk2-L1-pyobj-badadler-tail.zlib	text	51925	28659	text-zngk2-L1-pyobj.raw in a zlib frame, Adler-32 xor 1, 4 bytes after

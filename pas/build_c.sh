@@ -3,7 +3,8 @@
 # (ppamodelc.c, {$L ppamodelc.o} in ppamodel.pas; ppafastc.c, the fast one) and layer 2b's
 # longest_match (ppazlibc.c, in ppazlib.pas), libdeflate's compressor
 # (ppaldfc.c over vendor/libdeflate, in ppalibdeflate.pas), zopfli's
-# (ppazopc.c over vendor/zopfli, in ppazopfli.pas), and PJA's
+# (ppazopc.c over vendor/zopfli, in ppazopfli.pas), zlib-ng's (ppazngc.c over
+# vendor/zlib-ng, in ppazlibng.pas), and PJA's
 # (vendor/pja, built by its own build_c.sh), found through -Fo<dir>. As PJA's pas/build_c.sh.
 #
 #   pas/build_c.sh <out dir> [extra C flags]
@@ -44,5 +45,25 @@ $CC $FLAGS "$@" -I"$HERE/../vendor/libdeflate" -c "$HERE/ppaldfc.c" -o "$OUT/ppa
 ZF=; case "$CC $*" in *-m32*|*i686*|*i386*|*i586*) ZF="-msse2 -mfpmath=sse" ;; esac
 # shellcheck disable=SC2086
 $CC $FLAGS "$@" $ZF -I"$HERE/../vendor/zopfli" -c "$HERE/ppazopc.c" -o "$OUT/ppazopc.o"
+# zlib-ng's deflate (vendor/zlib-ng, unmodified) behind ppazngc.c: its
+# generic C only (DISABLE_RUNTIME_CPU_DETECTION), each file its own object
+# (zng_*.o; two of them define the same macros), every global name under
+# PPA's prefix (ppazngmangle.h, included first); and the three headers
+# zlib-ng's cmake writes from its templates, as it writes them with no
+# symbol prefix (zng-gen/)
+ZNG="$HERE/../vendor/zlib-ng"
+mkdir -p "$OUT/zng-gen"
+sed 's/@ZLIB_SYMBOL_PREFIX@//g' "$ZNG/zlib-ng.h.in" > "$OUT/zng-gen/zlib-ng.h"
+cp "$ZNG/zconf-ng.h.in" "$OUT/zng-gen/zconf-ng.h"
+cp "$ZNG/zlib_name_mangling.h.empty" "$OUT/zng-gen/zlib_name_mangling-ng.h"
+ZNGF="-DDISABLE_RUNTIME_CPU_DETECTION -include $HERE/ppazngmangle.h -I$OUT/zng-gen -I$ZNG"
+for f in deflate deflate_fast deflate_huff deflate_medium deflate_quick deflate_rle deflate_slow deflate_stored \
+         trees insert_string insert_string_roll adler32 zutil \
+         arch/generic/adler32_c arch/generic/adler32_fold_c arch/generic/compare256_c arch/generic/slide_hash_c; do
+  # shellcheck disable=SC2086
+  $CC $FLAGS "$@" $ZNGF -c "$ZNG/$f.c" -o "$OUT/zng_$(basename "$f").o"
+done
+# shellcheck disable=SC2086
+$CC $FLAGS "$@" $ZNGF -I"$HERE" -c "$HERE/ppazngc.c" -o "$OUT/ppazngc.o"
 # PJA's C (vendor/pja: its version 7 model, for a JNG's JPEG), by its own script
 CC=$CC sh "$HERE/../vendor/pja/pas/build_c.sh" "$OUT" "$@"

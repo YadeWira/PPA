@@ -21,6 +21,10 @@ that is checked.
                                                    kind 2's zopfli variant 1 (the
                                                    Rust port, zoprs; codec stream
                                                    version 6; 17/11/2026)
+    python3 tools/preflate/mkgolden.py --zlibng tests/recipes
+                                                   kind 2's zlib-ng (encoder 4,
+                                                   codec stream version 7; M7,
+                                                   10/12/2026)
     python3 tools/preflate/mkgolden.py --zopfli tests/recipes
                                                    kind 2's zopfli (encoder 3,
                                                    codec stream version 5; M9,
@@ -154,6 +158,8 @@ def main():
         return zopfli(sys.argv[2])
     if sys.argv[1] == '--zopfli-rs':
         return zopfli_rs(sys.argv[2])
+    if sys.argv[1] == '--zlibng':
+        return zlibng(sys.argv[2])
     out = sys.argv[1]
     os.makedirs(out, exist_ok=True)
     tmp = os.path.join(out, '.plain')
@@ -433,6 +439,109 @@ def zopfli(out):
             man.append((name + '-pad.raw', plain, len(plains[plain]), len(padded),
                         name + '.raw with its last byte or 0x80 (pad bits)'))
             break
+    with open(os.path.join(out, 'MANIFEST.tsv'), 'a') as f:
+        for r in man:
+            f.write('\t'.join(str(x) for x in r) + '\n')
+    for k in plains:
+        os.remove(os.path.join(tmp, k))
+    os.rmdir(tmp)
+    print('%d streams added in %s' % (len(man), out))
+
+
+def zlibng(out):
+    """kind 2's zlib-ng vectors (ppazlibng: zlib-ng 2.3.3's deflate): its
+    levels and strategies, raw and zlib-framed by zlib-ng itself, with each
+    of the feeds a recipe names: all at once; python-zlib-ng 1.1.0's
+    (compressobj's compress() then flush(), compress(): 16 KB, doubled);
+    CPython 3.13's zlib over zlib-ng 2.3.3 built as zlib (Fedora's: its
+    blocks; ZNGCOMPAT, the folder of that libz.so.1, build_tools.sh); and
+    libpng's (the study's zngpng: a row a call, Z_FINISH alone, 8 KB; the
+    runs in the name, -rowsSIZExCOUNT, which -writegolden gives the search
+    as an image's rows); one with a wrong Adler-32 and bytes after it.
+    MANIFEST.tsv appended, then -writegolden writes the recipes"""
+    tmp = os.path.join(out, '.plain')
+    os.makedirs(tmp, exist_ok=True)
+    pylib = os.path.join(os.environ.get('PF', '/mnt/IA_LAB/agentes/ppa/preflate'), 'tools', 'pylib')
+    compat = os.environ.get('ZNGCOMPAT', os.path.join(os.environ.get('PF', '/mnt/IA_LAB/agentes/ppa/preflate'),
+                                                      'tools', 'src', 'zlib-ng-compat', 'build'))
+    plains = {
+        'photo': photo(200, 150, 21),
+        'photo2': photo(260, 180, 41),
+        'drawing': drawing(240, 160, 22),
+        'text': open(os.path.join(REPO, 'doc', 'CODEC.md'), 'rb').read()[:60000],
+        'bin': binary(30000, 23),
+        'mixed': mixed(24),
+    }
+    for k, v in plains.items():
+        open(os.path.join(tmp, k), 'wb').write(v)
+
+    def py(plain, code, env):
+        prog = ('import sys;%sd=open(sys.argv[1],"rb").read();%s;sys.stdout.buffer.write(o)'
+                % ('sys.path.insert(0,%r);from zlib_ng import zlib_ng as zlib;' % pylib if env is None else
+                   'import zlib;assert "zlib-ng" in zlib.ZLIB_RUNTIME_VERSION;', code))
+        e = dict(os.environ)
+        if env:
+            e['LD_LIBRARY_PATH'] = env
+        return subprocess.run([sys.executable, '-c', prog, os.path.join(tmp, plain)], check=True,
+                              stdout=subprocess.PIPE, env=e).stdout
+
+    def obj(level, wbits, mem=8, strategy=0):
+        return ('c=zlib.compressobj(%d,zlib.DEFLATED,%d,%d,%d);o=c.compress(d)+c.flush()'
+                % (level, wbits, mem, strategy))
+
+    def one(level, wbits):
+        return 'o=zlib.compress(d,%d,wbits=%d)' % (level, wbits)
+
+    # (name, plain, how, data maker)
+    cases = [
+        ('text-zngk2-L1-pyobj', 'text', 'python-zlib-ng compressobj(1, -15)', lambda: py('text', obj(1, -15), None)),
+        ('photo-zngk2-L6-pyobj', 'photo', 'python-zlib-ng compressobj(6, 15)', lambda: py('photo', obj(6, 15), None)),
+        ('mixed-zngk2-L5-pyone', 'mixed', 'python-zlib-ng compress(5, 15)', lambda: py('mixed', one(5, 15), None)),
+        ('bin-zngk2-L9', 'bin', 'python-zlib-ng compress(9, -15)', lambda: py('bin', one(9, -15), None)),
+        ('text-zngk2-L3', 'text', 'python-zlib-ng compress(3, -15)', lambda: py('text', one(3, -15), None)),
+        # (where zlib 1.3 gives the same bytes, as the drawing at 7 and 8, the
+        # stream is kind 0's: zlib comes first)
+        ('text-zngk2-L7-m9-filtered', 'text', 'python-zlib-ng compressobj(7, 15, 9, Z_FILTERED)',
+         lambda: py('text', obj(7, 15, 9, 1), None)),
+        # photo2 at level 6: only CPython's blocks give its bytes (checked)
+        ('photo2-zngk2-L6-cpyobj', 'photo2', 'CPython 3.13 zlib (zlib-ng 2.3.3 as zlib) compressobj(6, -15)',
+         lambda: py('photo2', obj(6, -15), compat)),
+        ('mixed-zngk2-L1-cpyone', 'mixed', 'CPython 3.13 zlib (zlib-ng 2.3.3 as zlib) compress(1, 15)',
+         lambda: py('mixed', one(1, 15), compat)),
+    ]
+    # the runs (count, size) cover the plain exactly, as a recipe's must
+    rest = len(plains['mixed']) - 20 * 97 - 40 * 193
+    rows = [('photo', 6, 8, 0, [(150, 601)]), ('drawing', 1, 8, 0, [(160, 241)]),
+            ('mixed', 5, 9, 1, [(20, 97), (40, 193), (rest // 1009, 1009)] + ([(1, rest % 1009)] if rest % 1009 else []))]
+    for plain, _, _, _, rs in rows:
+        assert sum(c * sz for c, sz in rs) == len(plains[plain]), plain
+    for plain, level, mem, strategy, rs in rows:
+        spec = '_'.join('%dx%d' % (sz, c) for c, sz in rs)
+        args = ['%d:%d' % (c, sz) for c, sz in rs]
+        cases.append(('%s-zngk2-L%d-png-rows%s' % (plain, level, spec), plain,
+                      'zngpng %s %d %d 15 %d 8192 %s' % (plain, level, strategy, mem, ' '.join(args)),
+                      (lambda plain=plain, level=level, mem=mem, strategy=strategy, args=args:
+                       subprocess.run([os.path.join(BIN, 'zngpng'), os.path.join(tmp, plain), str(level), str(strategy), '15',
+                                       str(mem), '8192'] + args, check=True, stdout=subprocess.PIPE).stdout)))
+    man = []
+    for name, plain, how, make in cases:
+        data = make()
+        zl = not ('-15' in how or how.endswith(', -15)'))
+        ext = 'zlib' if zl else 'raw'
+        if zl:
+            d = zlib.decompressobj()
+        else:
+            d = zlib.decompressobj(-15)
+        if d.decompress(data) != plains[plain] or not d.eof or d.unused_data:
+            raise SystemExit('not the bytes: ' + name)
+        open(os.path.join(out, name + '.' + ext), 'wb').write(data)
+        man.append((name + '.' + ext, plain, len(plains[plain]), len(data), how))
+        print('%-44s %7d bytes' % (name + '.' + ext, len(data)))
+    d = open(os.path.join(out, 'text-zngk2-L1-pyobj.raw'), 'rb').read()
+    z = b'\x78\x01' + d + struct.pack('>I', zlib.adler32(plains['text']) ^ 1) + b'tail'
+    open(os.path.join(out, 'text-zngk2-L1-pyobj-badadler-tail.zlib'), 'wb').write(z)
+    man.append(('text-zngk2-L1-pyobj-badadler-tail.zlib', 'text', len(plains['text']), len(z),
+                'text-zngk2-L1-pyobj.raw in a zlib frame, Adler-32 xor 1, 4 bytes after'))
     with open(os.path.join(out, 'MANIFEST.tsv'), 'a') as f:
         for r in man:
             f.write('\t'.join(str(x) for x in r) + '\n')

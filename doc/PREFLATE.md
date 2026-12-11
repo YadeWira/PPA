@@ -300,6 +300,66 @@ zopfli run (s23's 60 KB: 2 s).
 zopflipng's settings (60 KB in 1.0 to 1.4 s; 1.9 MB in 47 s), which is
 why the default level keeps it to small images.
 
+### Kind 2's zlib-ng (M7)
+
+`pas/ppazlibng.pas` and `pas/ppazngc.c`: zlib-ng's own compressor
+(`vendor/zlib-ng`: zlib-ng 2.3.3's deflate, its generic C, copied
+unmodified from its tag; `VERSION.txt` there, NOTICE has its license),
+built with no C runtime and no CPU detection
+(`DISABLE_RUNTIME_CPU_DETECTION`), its symbols prefixed `ppa_`
+(`pas/ppazngmangle.h`) so that it never meets a zlib or zlib-ng the
+program links; the CRC-32 it would carry for gzip is left out (stubs) and
+its memory comes from FreePascal's heap. Like libdeflate it is C only:
+zlib-ng itself is the reference.
+
+zlib-ng is Fedora's zlib (zlib-ng-compat, since Fedora 40: everything
+there that links zlib writes zlib-ng's bytes) and python-zlib-ng's.
+Unlike zlib, its levels 1 (`deflate_quick`), 5 and 6 (`deflate_medium`)
+write other bytes when the input comes in other pieces, when `Z_FINISH`
+comes in a call of its own, and (more rarely) with other room for the
+output; the other levels do not (2 to 4 and 7 to 9: checked on 117
+streams' bytes). So a recipe names, besides deflateInit2's parameters,
+how the program called `deflate()` (its **feed**):
+
+| field | values | meaning |
+|---|---|---|
+| `encoder` | 4 `ENC_ZLIBNG` | zlib-ng's compressor (codec stream version 7) |
+| `zng.variant` | 0 `ZNGV_21` | zlib-ng 2.1.x without its SIMD functions, 2.2.x and 2.3.x with or without them: the same bytes (checked: 2.1.8, 2.2.5, 2.3.3, generic and x86-64 SIMD, every level and strategy, 234 cases; and the build here against the official 2.3.3 with SIMD, by the same feeds); 2.0.x, and 2.1.x with SIMD, differ at levels 1 to 5 (another variant if ever) |
+| `zng.level`, `strategy`, `memLevel`, `wbits` | 1..9, 0..4, 1..9, 8..15 | deflateInit2's |
+| `zng.finSep` | 0, 1 | `Z_FINISH` in a call of its own, with no input (libpng's, Python's `flush()`) |
+| `zng.outMode`, `outSize` | 0 | room for all of it in one call |
+| | 1, size | one buffer of `size` bytes, its room kept between calls and given again when full (libpng's 8192) |
+| | 2, size | `size` bytes a call, then as many again as it has had, while deflate fills them (CPython's zlib up to 3.9, python-zlib-ng: 16384) |
+| | 3 | CPython's blocks from 3.10 (`_BlocksOutputBuffer`: 32 KiB, 64 KiB, 256 KiB, 1 MiB, ...), a call: Python's zlib over zlib-ng (Fedora's) |
+| `zng.runs` | 0 to 16 (count, size) | the input's pieces: count pieces of size bytes, run after run, exactly the plain bytes; none: all in one call. libpng gives one filtered row a call: an image's rows, a run per Adam7 pass |
+
+Where the input comes in one call, the room still counts at levels 1, 5
+and 6: a feed that fills its room makes deflate stop and come back. The
+room past the end of `Rebuild`'s own buffer (zlib-ng's `deflateBound`) is
+never used, so a recipe's room is what the program gave, not a limit.
+
+**The search** (`FindZngParams`): only where the first two dynamic blocks
+have zlib's code lengths (`ppacorr.ZlibTreesAre`; zlib-ng builds its
+trees as zlib does), after zlib (kinds 0 and 1), miniz and libdeflate:
+zlib-ng has no `TOO_FAR`, and at levels 6 to 9 it often writes what zlib
+without it writes (kind 1's `ZV_NO_TOO_FAR`), which keeps the recipe, and
+the older codec stream version, it had before zlib-ng.
+The window from the zlib header (raw: 15); memLevel 8 then 9; strategy
+default then filtered (zlib-ng's Huffman-only, RLE and fixed write zlib's
+bytes: kind 0); the levels 6, 9, 1, 5, 4, 3, 2, 7, 8; and at levels 1, 5
+and 6 the feeds: libpng's (the image's rows, `finSep`, 8192), when the
+codec gives the rows (`FindRecipe`'s `rows`: `ppacodec.RowRuns`); all at
+once; python-zlib-ng's (`compressobj` then `flush()`, and `compress()`);
+CPython's blocks (the same two). The other levels: all at once, then
+libpng's. Each candidate is compressed and compared byte by byte as zlib-ng
+writes it, stopped at its first byte unlike the stream's; one piece of
+more than 256 KB first tries its first 256 KB alone (a wrong level shows
+there). A candidate that fails costs 5 to 50 ms on 3 MB. The first that
+matches is rebuilt and compared bit for bit, as every kind is.
+
+Rebuilding costs zlib-ng's time at that level (about 50 to 150 MB/s of
+bytes, the generic C).
+
 ### Kind 3: a predictor and its corrections
 
 `pas/ppacorr.pas` (and its hot loops in `pas/ppacorrc.c`). `FindRecipe`
@@ -432,7 +492,8 @@ byte    format              RECIPE_FORMAT = 2
 byte    kind                0 to 3
 kind 2: everything below it instead:
   byte    encoder           1 (miniz), 2 (libdeflate: codec stream version 4),
-                            3 (zopfli: codec stream version 5)
+                            3 (zopfli: codec stream version 5),
+                            4 (zlib-ng: codec stream version 7)
   encoder 1:
     byte    variant         0..1
     varint  flags           the bits of MZ_FLAGS only
@@ -444,6 +505,17 @@ kind 2: everything below it instead:
     varint  iterations      1..1000
     byte    flags           0..3
     varint  bsMax           0..1000
+  encoder 4:
+    byte    variant         0
+    byte    level | strategy << 4      1..9, 0..4
+    byte    memLevel | wbits << 4      1..9, 8..15
+    byte    finSep | outMode << 1      0..1, 0..3
+    outMode 1 and 2:
+      varint  outSize       1..2^31 - 1
+    byte    runs            0..16
+    per run:
+      varint  count         1..2^31 - 1
+      varint  size          1..2^31 - 1; the runs' bytes exactly plainLen
   framing (below)
 kind 3: everything below it instead:
   byte    version           PRED_VERSION = 2
@@ -530,9 +602,16 @@ flush, the old versions' second block. So:
   zlib frame, one with a wrong Adler-32 and bytes after it, one with pad
   bits set); and (M9, `mkgolden.py --zopfli`) 8 kind 2's zopfli (the
   study's zopfli 1.0.3 with glibc's log: 1, 5, 10, 15 and 20 iterations,
-  raw and in a zlib frame, a wrong Adler-32 and bytes after it, pad bits):
-  81.
-  `test_preflate tests/recipes 81 -golden` requires each recipe,
+  raw and in a zlib frame, a wrong Adler-32 and bytes after it, pad bits);
+  and (M7, `mkgolden.py --zlibng`) 12 kind 2's zlib-ng (zlib-ng 2.3.3:
+  levels 1, 3, 5, 6, 7 and 9, filtered and memLevel 9, raw and in a zlib
+  frame, each feed: all at once, python-zlib-ng's, CPython 3.13's over
+  zlib-ng built as zlib, libpng's rows with one run and with four (the
+  study's `zngpng`; the runs in the name, `-rowsSIZExCOUNT`, given to the
+  search as the codec gives an image's), a wrong Adler-32 and bytes after
+  it); and (zopfli's variant 1, `mkgolden.py --zopfli-rs`) 4 kind 2's
+  zopfli of the Rust port: 97.
+  `test_preflate tests/recipes 97 -golden` requires each recipe,
   read back, to give its stream bit for bit (on 1 thread and in segments on
   4) and to be written the same again; `.github/test.sh` runs it on the six
   platforms, 32 and 64 bits, with the C and the Pascal code. A vector is
@@ -1084,7 +1163,42 @@ zopfli" above), in codec stream version 5.
   (1,255 analyses), 8 damaged copies of the smaller sets (9,162), and the
   Pascal path (`PPA_NOC=1`, 747): 0 differ. The suite's hashes unchanged.
 
-## Studied, not done yet (M7, 16/11/2026): zlib-ng
+## Status (M7, 10/12/2026): kind 2, zlib-ng exact (codec stream version 7)
+
+Kind 2's encoder 4 ("Kind 2's zlib-ng" above): zlib-ng's own deflate with
+the stream's parameters and its program's feed.
+
+- **Every feed seen, exact**: the corpus's two real zlib-ng PNGs (Debian's
+  apache2-doc: level 6, memLevel 9, libpng's rows, 8 KB); python-zlib-ng
+  (`compressobj` and `compress()`); CPython 3.13's zlib over zlib-ng built
+  as zlib (Fedora's), whose output blocks matter at levels 5 and 6 (a
+  280 KB image: only that feed gives its bytes); libpng's rows on the
+  official zlib-ng 2.3.3 with SIMD (`tools/preflate/zngpng.c`).
+- **The corpus, old and new** (`test_preflate`, 2,284 streams of the
+  PNGs, PDFs, raw and flushed sets): 75 streams move from kind 3 to kind 2,
+  none the other way, no other recipe changes. The study's samples
+  (`png-synth`'s `zlibng-1`, `-6`, `-9`, 40 streams): 35 kind 2, 4 kind 0
+  (zlib's bytes), 1 kind 1 (zlib without `TOO_FAR`); their recipes 1,008 KB
+  less (2,364,583 -> 1,356,282 bytes in all); 31 short streams of the PDFs
+  and the 9 raw `zng` streams too (368 KB -> 269 KB). Analysis time: within
+  a few percent of before (the quick test on the trees stops most streams
+  at once).
+- `ppa a -3` and back, the 9 PNGs of zlib-ng: apache2-doc 8,892 -> 7,809
+  and 8,754 -> 7,703 bytes; `s01` (zlib-ng 1, 6, 9) 691,897 / 442,195 /
+  423,050 -> 415,716 / 415,715 / 415,711 (all three now the size of its
+  pixels); `s31` 44,262 / 10,073 / 5,967 -> 5,775 / 5,767 / 5,766.
+- Golden vectors: 12 kind 2's zlib-ng (`mkgolden.py --zlibng`), 97 in all.
+  `test_preflate`'s crafted zlib-ng: each level and feed found with
+  parameters that write the same data, never with the encoders up to
+  libdeflate; a recipe cut anywhere refused, each value of each byte refused
+  or rebuilt, never raised on; runs that do not cover the bytes exactly
+  refused.
+- The C builds for x86-64, x86 (`-m32`), Windows (MinGW, 32 and 64) and
+  aarch64 with no library symbol; zlib-ng's names hidden and prefixed, none
+  exported by libppa.
+
+### The study (16/11/2026)
+
 
 zlib-ng 2.0.7, 2.1.8, 2.2.5 and 2.3.3 built with and without SIMD
 (`WITH_OPTIM`), each level and strategy on 14 streams' bytes (scripts in
@@ -1105,7 +1219,6 @@ zlib-ng 2.0.7, 2.1.8, 2.2.5 and 2.3.3 built with and without SIMD
   study's own samples (`zlibng-1`, `-6`, `-9`: about 335 KB of the 731 KB
   of kind-3 corrections the corpus's PNGs cost, nearly all level 1).
 
-Wira's decision: zopfli (M9) before zlib-ng (done above).
 
 ## Credits
 

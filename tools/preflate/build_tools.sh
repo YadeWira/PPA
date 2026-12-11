@@ -101,8 +101,26 @@ gcc -O2 -w -I"$S/miniz114" -DMZ114 "$REPO/tools/preflate/enc/mzf.c" -o "$B/mzf11
 gcc -O2 -w -I"$S/miniz" "$REPO/tools/preflate/enc/mzf.c" "$S/miniz/miniz.c" -o "$B/mzf3"
 gcc -O2 -w -I"$S/miniz" -DMINIZ_USE_UNALIGNED_LOADS_AND_STORES=1 "$REPO/tools/preflate/enc/mzf.c" "$S/miniz/miniz.c" -o "$B/mzf3u"
 
-echo "== zlib-ng 2.3.3 (python zlib_ng 1.1.0)"
+echo "== zlib-ng 2.3.3 (python zlib_ng 1.1.0; zngpng: libpng's feed)"
 [ -d "$T/pylib/zlib_ng" ] || { mkdir -p "$T/pylib"; cp -r "$STUDY"/pda-census/pylib/zlib_ng* "$T/pylib/"; }
+# zngpng (kind 2's zlib-ng vectors with libpng's feed): against zlib-ng
+# 2.3.3 as its cmake builds it, with its SIMD functions (not PPA's copy)
+clone zlib-ng /mnt/IA_LAB/agentes/ppa/m7/src/zlib-ng https://github.com/zlib-ng/zlib-ng.git 2.3.3
+if [ ! -x "$B/zngpng" ]; then
+  cmake -S "$S/zlib-ng" -B "$S/zlib-ng/build" -DZLIB_COMPAT=OFF -DBUILD_SHARED_LIBS=OFF -DZLIB_ENABLE_TESTS=OFF \
+    -DWITH_GTEST=OFF -DWITH_OPTIM=ON -DCMAKE_BUILD_TYPE=Release > "$S/zlib-ng.log" 2>&1
+  cmake --build "$S/zlib-ng/build" -j4 >> "$S/zlib-ng.log" 2>&1
+  gcc -O2 -I"$S/zlib-ng/build" -I"$S/zlib-ng" "$REPO/tools/preflate/zngpng.c" "$S/zlib-ng/build/libz-ng.a" -o "$B/zngpng"
+fi
+# zlib-ng 2.3.3 built as zlib (ZLIB_COMPAT, shared: libz.so.1), which
+# CPython's zlib loads with LD_LIBRARY_PATH: Python over zlib-ng, as
+# Fedora's (mkgolden.py --zlibng, ZNGCOMPAT)
+if [ ! -f "$S/zlib-ng-compat/build/libz.so.1" ]; then
+  rm -rf "$S/zlib-ng-compat"; cp -r "$S/zlib-ng" "$S/zlib-ng-compat"; rm -rf "$S/zlib-ng-compat/build"
+  cmake -S "$S/zlib-ng-compat" -B "$S/zlib-ng-compat/build" -DZLIB_COMPAT=ON -DBUILD_SHARED_LIBS=ON -DZLIB_ENABLE_TESTS=OFF \
+    -DWITH_GTEST=OFF -DWITH_OPTIM=ON -DCMAKE_BUILD_TYPE=Release > "$S/zlib-ng-compat.log" 2>&1
+  cmake --build "$S/zlib-ng-compat/build" -j4 >> "$S/zlib-ng-compat.log" 2>&1
+fi
 
 echo "== versions"
 {
@@ -119,6 +137,7 @@ echo "== versions"
   printf 'mz114\tminiz 1.14\tminiz.c v1.14\n'
   printf 'mz3\tminiz 3.0.2 (MZ_VERSION %s)\trichgel999/miniz\n' "$(sed -n 's/#define MZ_VERSION "\(.*\)"/\1/p' "$S/miniz/miniz.h")"
   printf 'zlib-ng\t%s\tpython zlib_ng 1.1.0\n' "$(PYTHONPATH=$T/pylib python3 -c 'from zlib_ng import zlib_ng as z;print(z.ZLIBNG_VERSION)')"
+  printf 'zngpng\tzlib-ng %s\tzlib-ng/zlib-ng git tag 2.3.3\n' "$(git -C "$S/zlib-ng" describe --tags)"
   printf 'python-zlib\t%s\tsystem\n' "$(python3 -c 'import zlib;print(zlib.ZLIB_RUNTIME_VERSION)')"
   printf '7zz\t%s\tsystem\n' "$(7zz | sed -n 2p | cut -c1-40)"
   printf 'optipng\t%s\tsystem\n' "$(optipng --version | head -1)"

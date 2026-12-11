@@ -17,6 +17,12 @@ Copyright 2016 Eric Biggers, 2024 Google LLC, MIT: vendor/libdeflate/COPYING),
 its compressor's files unmodified, for the deflate recipes of kind 2's
 encoder 2 (doc/PREFLATE.md); pas/ppaldfc.c builds it.
 
+vendor/zlib-ng is zlib-ng 2.3.3 (https://github.com/zlib-ng/zlib-ng, (C)
+1995-2024 Jean-loup Gailly and Mark Adler and the zlib-ng contributors, zlib
+license: vendor/zlib-ng/LICENSE.md), its deflate's files unmodified, for the
+deflate recipes of kind 2's encoder 4 (doc/PREFLATE.md); pas/ppazngc.c builds
+it.
+
 vendor/zopfli is zopfli 1.0.3 (https://github.com/google/zopfli, Copyright
 2011 Google Inc., Apache License 2.0: vendor/zopfli/COPYING; its authors
 in vendor/zopfli/CONTRIBUTORS), its deflate's files unmodified, for the
