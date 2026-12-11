@@ -35,13 +35,14 @@ type
   PArithDecoder = ^TArithDecoder;
 
 const
-  { the codec stream version from which an image of 16-bit samples takes
-    the 16-bit model (contexts on whole samples, an expected byte); before
-    it, the model of 0.1.0 to 0.7.x }
-  MODEL16_VERSION = 7;
+  { the codec stream version from which the slow model takes its second
+    form: for 16-bit samples the 16-bit model (contexts on whole samples, an
+    expected byte), for 8 bits or fewer two expected bytes; before it, the
+    model of 0.1.0 to 0.7.x }
+  SLOW7_VERSION = 7;
 
-{ An image with the slow model, as stream version streamVer has it (only
-  images of 16-bit samples differ between versions: MODEL16_VERSION) }
+{ An image with the slow model, as stream version streamVer has it
+  (SLOW7_VERSION) }
 procedure CodeImage(var px: TPixels; enc: PArithEncoder; dec: PArithDecoder; streamVer: Integer);
 { The same for lines firstRow .. firstRow + rows - 1 of a non-interlaced
   image (a band), with a model of its own: bands code and decode
@@ -148,8 +149,11 @@ type
     mtab: array of Cardinal;
     mm: array[0..31] of TCounter;
     mptr, mlen: SizeInt;
-    { the 16-bit model's expected byte (stream version 7): [8 states][2] }
-    e16c: array[0..15] of TCounter;
+    { the expected bytes of stream version 7: [24 states][2], 0 to 7 the
+      16-bit model's, 8 to 15 and 16 to 23 the two of 8-bit samples }
+    e16c: array[0..47] of TCounter;
+    { an image of 8-bit samples or fewer takes them (version 7) }
+    expect8: Boolean;
     { the 16-bit model: 0 none, 1 versions up to 6's, 2 version 7's }
     sample16: Integer;
     { the Adam7 model's canvas (CodeImageAdam), else nil }
@@ -187,6 +191,7 @@ type
     cvW, cvH, pass, yy: SizeInt;
     passOf: PByte;
     e16c: Pointer;
+    expect8: SizeInt;
   end;
 
 procedure ppam_row(var a: TRowArgs); cdecl; external name 'ppam_row';
@@ -278,6 +283,7 @@ begin
   SetLength(m.mtab, 1 shl MATCH_BITS);
   FillChar(m.mm, SizeOf(m.mm), 0);
   FillChar(m.e16c, SizeOf(m.e16c), 0);
+  m.expect8 := False;
   m.sample16 := 0;
   m.mptr := 0; m.mlen := 0;
   m.apm := nil;
@@ -537,10 +543,10 @@ var
   hasPrior: Boolean;
   W, N, NW, NE, NN, WW, grad, avg, res, res2, dW, dN, act, d, jj, nd, b: Integer;
   w16, n16, nw16, g16, a16, hi, lg, la: Integer;
-  ne16, nn16, ww16, r1, dw1, dn1, lob, ch, hb, fw, fn, cl, e16, e16b, eexp: Integer;
+  ne16, nn16, ww16, r1, dw1, dn1, lob, ch, hb, fw, fn, cl, e16, e16b, eexp, e2, e2b, eexp2: Integer;
   pr16, lv: array[0..7] of Integer;
   base, bkt, idx: array[0..NCTX - 1] of Cardinal;
-  st: array[0..NIN] of Integer;
+  st: array[0..NIN + 1] of Integer;
   np, cur, partial, h: Cardinal;
   value, expected, mbucket, j, node, dot, dot2, p, pm, bit, err, mexp, sp, sidx, lo, wt, pa, g, v, ws, ws2, byteV: Integer;
   apBase: SizeInt;
@@ -553,7 +559,7 @@ begin
   k := bpp - 1;
   for x := 0 to rb - 1 do begin
     Inc(k); if k = bpp then k := 0;
-    e16 := -1; e16b := 0;
+    e16 := -1; e16b := 0; e2 := -1; e2b := 0;
     if m.cv <> nil then CanvasContexts(m, cs, bpp, x, k, base, act, e16, e16b)
     else begin
       if x >= bpp then W := px.data[row + x - bpp] else W := 0;
@@ -594,6 +600,12 @@ begin
       if k > 1 then v := (res + res2) div 2 else v := res;
       base[5] := Hash(k, Cardinal(Clamp255(grad + v)) or (Cardinal(res2 + 256) shl 8), 7);
       base[6] := Hash(k, Cardinal(Clamp255(2 * N - NN)) or (Cardinal(Clamp255(2 * W - WW)) shl 8), 8);
+      if m.expect8 then begin
+        { ppamodelc.c's two expected bytes of 8-bit samples (version 7) }
+        if k > 1 then v := (res + res2) div 2 else v := res;
+        e16 := Clamp255(grad + v); e16b := 8 + act;
+        e2 := Clamp255(N + dN); e2b := 16 + act;
+      end;
       if m.sample16 = 1 then begin
         s0 := x - (k and 1);
         if s0 >= bpp then w16 := (px.data[row + s0 - bpp] shl 8) or px.data[row + s0 - bpp + 1] else w16 := 0;
@@ -728,6 +740,14 @@ begin
       end else st[NCTX + 2] := 0;
       Inc(dot, (m.w[ws, NCTX + 2] * st[NCTX + 2]) div 8192);
       Inc(dot2, (m.w[ws2, NCTX + 2] * st[NCTX + 2]) div 8192);
+      eexp2 := -1;
+      if (e2 >= 0) and ((Cardinal(e2 or 256) shr (j + 1)) = partial) then begin
+        eexp2 := (e2 shr j) and 1;
+        sp := STRETCH_TAB[(m.e16c[e2b * 2 + eexp2].q xor $8000) shr 4];
+        if eexp2 = 1 then st[NCTX + 3] := sp else st[NCTX + 3] := -sp;
+      end else st[NCTX + 3] := 0;
+      Inc(dot, (m.w[ws, NCTX + 3] * st[NCTX + 3]) div 8192);
+      Inc(dot2, (m.w[ws2, NCTX + 3] * st[NCTX + 3]) div 8192);
       dot := (dot + dot2) div 16;
       if dot > STRETCH_MAX then dot := STRETCH_MAX;
       if dot < -STRETCH_MAX - 1 then dot := -STRETCH_MAX - 1;
@@ -747,7 +767,7 @@ begin
       if bit = 1 then g := 65535 else g := 0;
       m.apm[apBase + ai] := Word(m.apm[apBase + ai] + (g - m.apm[apBase + ai]) div 64);
       err := ((bit shl 16) - pm) div 16;
-      for i := 0 to NIN do begin
+      for i := 0 to NIN + 1 do begin
         v := m.w[ws, i] + (st[i] * err * LEARNING_RATE) div 65536;
         if v > W_MAX then v := W_MAX;
         if v < -W_MAX then v := -W_MAX;
@@ -760,6 +780,7 @@ begin
       for i := 0 to NCTX - 1 do CounterUpdate(m.t[i][idx[i]], bit, COUNTER_LIMIT);
       if mexp >= 0 then CounterUpdate(m.mm[mbucket * 2 + mexp], Ord(bit = mexp), COUNTER_LIMIT);
       if eexp >= 0 then CounterUpdate(m.e16c[e16b * 2 + eexp], Ord(bit = eexp), COUNTER_LIMIT);
+      if eexp2 >= 0 then CounterUpdate(m.e16c[e2b * 2 + eexp2], Ord(bit = eexp2), COUNTER_LIMIT);
       partial := partial * 2 + Cardinal(bit);
     end;
     byteV := Integer(partial and $FF);
@@ -805,7 +826,7 @@ end;
 procedure CodeImageAdam(var px: TPixels; enc: PArithEncoder; dec: PArithDecoder);
 begin
   if not AdamFits(px) then raise Exception.Create('the Adam7 model takes interlaced images of 8- or 16-bit samples');
-  CodeImageCore(px, 0, High(SizeInt), enc, dec, True, MODEL16_VERSION);
+  CodeImageCore(px, 0, High(SizeInt), enc, dec, True, SLOW7_VERSION);
 end;
 
 procedure CodeImageCore(var px: TPixels; firstRow, rows: SizeInt; enc: PArithEncoder; dec: PArithDecoder;
@@ -844,10 +865,14 @@ begin
   ra.mtab := @m.mtab[0]; ra.mbits := MATCH_BITS;
   ra.mptr := @m.mptr; ra.mlen := @m.mlen; ra.mm := @m.mm[0];
   if px.info.depth <> 16 then m.sample16 := 0
-  else if streamVer >= MODEL16_VERSION then m.sample16 := 2
+  else if streamVer >= SLOW7_VERSION then m.sample16 := 2
   else m.sample16 := 1;
   ra.sample16 := m.sample16;
   ra.e16c := @m.e16c[0];
+  { the expected bytes of 8-bit samples: version 7's slow model, not the
+    canvas of the Adam7 model }
+  m.expect8 := (px.info.depth <> 16) and (streamVer >= SLOW7_VERSION) and not adam;
+  ra.expect8 := Ord(m.expect8);
   m.cv := nil;
   if adam then begin
     m.cvW := px.info.width; m.cvH := px.info.height;

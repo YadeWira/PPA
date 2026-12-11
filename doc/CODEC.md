@@ -212,7 +212,7 @@ with a prototype of each when the ZPAQL is written.
 ## Layer 6: the stream
 
 `ppacodec.Compress` takes a whole file. The stream is one version byte
-(`STREAM_VERSION`: 7 since 0.8.0, the Adam7 model and the 16-bit model, versions 4 to 6 the
+(`STREAM_VERSION`: 7 since 0.8.0, the Adam7 model and the slow model's second form, versions 4 to 6 the
 deflate recipes of libdeflate and zopfli (below); 3 since 0.3.0, each image's deflate recipe of any kind;
 2 since 0.1.1, the static model's 320 contexts; 1, PPA 0.1.0's; all still
 read; a file is written with the oldest version that holds it, never newer
@@ -707,7 +707,7 @@ a 16-bit RGB image cost 5 to 6% more than the same image in 8 bits, though
 its low bytes say nothing new, and Jupiter's low bytes 4.4 bits each
 (JPEG XL: 3.9).
 
-From stream version 7 (`MODEL16_VERSION`), an image of 16-bit samples has
+From stream version 7 (`SLOW7_VERSION`), an image of 16-bit samples has
 the slow model's contexts on whole samples, the channel before two bytes
 back:
 
@@ -738,6 +738,20 @@ interlaced ones with the Adam7 model 3,470,992 -> 3,408,387 (-1.8%, RGB
 -3%). Images of 8 bits code as before, and a version 6 stream as before
 (`measure_model -o`: the model of 0.1.0 to 0.7.x). A file with an image of
 16 bits that takes the slow model is a version 7 stream.
+
+### Samples of 8 bits: two expected bytes
+
+The same input, for images of 8-bit samples or fewer, from version 7 too:
+two expected bytes in the mixer's two free lanes, the gradient corrected by
+the residuals of the channels before (base 5's prediction) and N corrected
+by the channel before's change from its own N (base 2's), their counters
+by the activity. Measured, the model alone: 20 photos 23,358,450 ->
+23,114,136 bytes (-1.0%), the corpus set (224 images) 16,665,027 ->
+16,515,880 (-0.9%), no image larger by more than 0.2%; about 5% more time.
+A gradient alone gave -0.8%; W corrected, or 2N - NN, as the second, less.
+The Adam7 model's canvas keeps its contexts for 8 bits. Every file with an
+image of the slow model is a version 7 stream from 0.8.0 (0.7.x does not
+read it; it reads every file 0.7.x wrote, as before).
 
 ## Speed, first pass (31/10/2026)
 

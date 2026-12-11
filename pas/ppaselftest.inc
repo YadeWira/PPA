@@ -3891,13 +3891,13 @@ const
   SELFTEST_EXTS: array[0..SELFTEST_COUNT - 1] of string = ('png', 'png', 'png', 'png', 'png', 'png', 'png', 'png', 'mng', 'jng', 'jng', 'png');
   { ppacodec.TestModel for each: -1 the model ppa picks }
   SELFTEST_MODELS: array[0..SELFTEST_COUNT - 1] of Integer = (-1, 4, 3, 4, -1, -1, 3, -1, -1, -1, -1, 5);
-  SELFTEST_PPA_SIZES: array[0..SELFTEST_COUNT - 1] of Integer = (6992, 9697, 5432, 1967, 483, 5740, 5633, 20740, 17011, 1098, 738, 5354);
+  SELFTEST_PPA_SIZES: array[0..SELFTEST_COUNT - 1] of Integer = (6992, 9697, 5432, 1967, 482, 5740, 5633, 20740, 17011, 1098, 738, 5354);
   SELFTEST_PPA_HASHES: array[0..SELFTEST_COUNT - 1] of string = (
     'ffe413067242169b9f5fb034f8583d21',
     '14759fc59f6196b154302362351b77f4',
     'e044ca5fd0ccdfb1ef162411ff77b3fa',
     'bfcefcfcbb653b0931715a0e4655d52f',
-    '1f8e38b76b401ea70918921a7301c479',
+    '445b9542d8fc1e04c98036d8d946be0c',
     'c24eba5977cf077ea3c2047073c9c90b',
     'c04f4592fbf86b47f874fe0383ca19b0',
     'be3aff69853a882a8c8cf2a49159cf71',

@@ -73,14 +73,13 @@ same_recipes "$OUT/pf_c.txt" "$OUT/pf_pas.txt"
 # every platform, 32 and 64 bits)
 "$OUT/test_preflate" "$PPA/tests/recipes" 85 -golden | tail -1
 PPA_NOC=1 "$OUT/test_preflate" "$PPA/tests/recipes" 85 -golden | tail -1
-# codec stream versions 3 to 7 (tests/png3: images other encoders wrote):
-# 1 of the 7 files is written in version 3 (miniz's), 1 (oxipng's:
+# codec stream versions 3 to 6 (tests/png3: images other encoders wrote),
+# with maxVersion 6 (by default a file with an image of the slow model is
+# version 7): 2 of the 7 files are written in version 3, 1 (oxipng's:
 # libdeflate) in version 4, 1 (zopflipng's) in version 5, 1 (oxipng
-# --zopfli's: the Rust port) in version 6, and rgb16-zlib-flushes.png (a
-# kind 1 recipe, version 3, but 16-bit samples with the slow model: the
-# 16-bit model) in version 7, each back, and in versions 2 to 6 too; zopfli
-# tried up to 64 KiB, as the default level does
-"$OUT/test_preflate" "$PPA/tests/png3" 7 -none0 -all013 -codec -minv3 1 -minv4 1 -minv5 1 -minv6 1 -zop 65536 | tail -1
+# --zopfli's: the Rust port) in version 6, each back, and in versions 2 to
+# 5 too; zopfli tried up to 64 KiB, as the default level does
+"$OUT/test_preflate" "$PPA/tests/png3" 7 -none0 -all013 -codec -minv3 2 -minv4 1 -minv5 1 -minv6 1 -zop 65536 | tail -1
 PF_CORPUS=${PREFLATE_CORPUS-/mnt/IA_LAB/agentes/ppa/preflate/corpus}
 if [ -d "$PF_CORPUS/png-zlib" ]; then
   # the regression set: all 392 streams kind 0; zlib alone does not write the

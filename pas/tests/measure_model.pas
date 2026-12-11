@@ -8,8 +8,8 @@
   -e codes only (no decoding back): for tuning the model, quicker.
   -a the Adam7 model (CodeImageAdam) instead, on the interlaced images it
      takes; the others are left out.
-  -o the model of stream version 6 (images of 16-bit samples: the model
-     before MODEL16_VERSION); without it, the newest. }
+  -o the slow model of stream version 6 (before SLOW7_VERSION); without
+     it, the newest. }
 program measure_model;
 {$I ../ppa.inc}
 uses SysUtils, Classes, DateUtils, ppacrc, ppapng, ppadeflate, ppapixels, ppaarith, ppamodel;
@@ -29,7 +29,7 @@ begin
   dir := ParamStr(1); verbose := (ParamStr(2) = '-v') or (ParamStr(3) = '-v');
   encodeOnly := (ParamStr(2) = '-e') or (ParamStr(3) = '-e');
   adam := (ParamStr(2) = '-a') or (ParamStr(3) = '-a') or (ParamStr(4) = '-a');
-  ver := MODEL16_VERSION;
+  ver := SLOW7_VERSION;
   for a_ := 2 to ParamCount do if ParamStr(a_) = '-o' then ver := 6;
   files := TStringList.Create; files.Sorted := True;
   if FindFirst(dir + '/*', faAnyFile, sr) = 0 then begin

@@ -511,10 +511,10 @@ var
       if plans[s].mode in IMAGE_MODES then begin
         Result := Max(Result, RecipeVersion(plans[s].recipe));
         if plans[s].mode = MODE_ADAM then Result := Max(Result, ADAM_VERSION);
-        { an image of 16-bit samples with the slow model: coded with the
-          16-bit model of the newest version allowed (CodeBand) }
-        if (plans[s].mode = MODE_IMAGE) and (plans[s].px.info.depth = 16) and (maxVersion >= MODEL16_VERSION) then
-          Result := Max(Result, MODEL16_VERSION);
+        { an image with the slow model: coded with the slow model of the
+          newest version allowed (CodeBand) }
+        if (plans[s].mode = MODE_IMAGE) and (maxVersion >= SLOW7_VERSION) then
+          Result := Max(Result, SLOW7_VERSION);
       end;
   end;
 

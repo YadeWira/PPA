@@ -71,7 +71,8 @@ var
   maxKindArg: Integer = RECIPE_KIND_LAST;
   tsv: TextFile;
   recipeHash: QWord;   { FNV-1a of every recipe's bytes, in order }
-  nCodecV: array[2..7] of Int64;   { -codec: the files Compress wrote in each stream version }
+  nCodecV: array[2..7] of Int64;   { -codec: the files Compress wrote in each stream version with maxVersion 6 }
+  nCodec7: Int64;                  { -codec: the files it wrote in version 7 (the default) }
 
 procedure Fail(const s: string);
 begin
@@ -260,7 +261,9 @@ end;
   version 4. A version 4 stream turned into a version 3 one (its first
   byte) is refused: libdeflate's recipe is not one version 3 holds. Version
   7 when an image of 16-bit samples takes the slow model (its 16-bit model
-  is version 7's) or the Adam7 model: with maxVersion 6, version 6 at most,
+  is version 7's, as an image of 8 bits with the slow model takes its
+  expected bytes) or the Adam7 model: with maxVersion 6, version 6 at most
+  (the version the recipes need: what -minv3 to -minv6 count),
   and a version 7 stream read as version 6 does not give the file. Each
   stream, verified as it is made, decompresses to the file. }
 procedure CheckCodec(const d: TBytes; const name: string);
@@ -286,7 +289,8 @@ begin
   if t0 and (s0[0] = 2) and not Same(s0, s2) then Fail('a version 2 stream differs with maxVersion 2: ' + name);
   if t0 and (s0[0] <= 3) and not Same(s0, s3) then Fail('a version 2 or 3 stream differs with maxVersion 3: ' + name);
   if t0 then begin
-    Inc(nCodecV[s0[0]]);
+    if t6 then Inc(nCodecV[s6[0]]);
+    if s0[0] = 7 then Inc(nCodec7);
     if not Decompress(s0, Length(d), back, why) or not Same(back, d) then Fail('the default stream does not come back: ' + name);
     if not Decompress(s2, Length(d), back, why) or not Same(back, d) then Fail('the version 2 stream does not come back: ' + name);
     if not Decompress(s3, Length(d), back, why) or not Same(back, d) then Fail('the version 3 stream does not come back: ' + name);
@@ -1624,8 +1628,8 @@ begin
   if nCodecV[5] < minV5 then Fail(Format('%d files in codec stream version 5 < minimum %d', [nCodecV[5], minV5]));
   if nCodecV[6] < minV6 then Fail(Format('%d files in codec stream version 6 < minimum %d', [nCodecV[6], minV6]));
   if codec then Writeln(Format('codec: %d files in stream version 2, %d in version 3, %d in version 4, %d in version 5, ' +
-    '%d in version 6, %d in version 7 (each back, and in versions 2 to 6 too)',
-    [nCodecV[2], nCodecV[3], nCodecV[4], nCodecV[5], nCodecV[6], nCodecV[7]]));
+    '%d in version 6 with maxVersion 6; %d in version 7 by default (each back, and in versions 2 to 6 too)',
+    [nCodecV[2], nCodecV[3], nCodecV[4], nCodecV[5], nCodecV[6], nCodec7]));
   if dirKind0 + dirKind1 + dirKind2 + dirKind3 < minOk then
     Fail(Format('%d with a recipe < minimum %d', [dirKind0 + dirKind1 + dirKind2 + dirKind3, minOk]));
   Writeln(Format('%d streams: %d kind 0 (%d bytes), %d kind 1 (%d bytes), %d kind 2 (%d bytes), %d kind 3 (%d bytes, ' +

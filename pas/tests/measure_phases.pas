@@ -35,9 +35,9 @@ begin
     ZlibChoices(z.plain, prm, nil, e); Lap('2b: zlib choices (one run)');
     e.raw := z.raw; e.header := z.header; e.adlerOk := z.adlerOk; e.endPad := z.endPad; e.tail := z.tail;
     back := Encode(e); Lap('2a: encode the deflate bits');
-    enc.Init; CodeImage(px, @enc, nil, MODEL16_VERSION); coded := enc.Finish; Lap('5: model, encode');
+    enc.Init; CodeImage(px, @enc, nil, SLOW7_VERSION); coded := enc.Finish; Lap('5: model, encode');
     px2 := px; px2.data := nil; SetLength(px2.data, Length(px.data)); px2.filters := nil; SetLength(px2.filters, Length(px.filters));
-    dec.Init(coded); CodeImage(px2, nil, @dec, MODEL16_VERSION); Lap('5: model, decode');
+    dec.Init(coded); CodeImage(px2, nil, @dec, SLOW7_VERSION); Lap('5: model, decode');
     plain := Refilter(px2); Lap('3: refilter');
     Writeln(Format('  plain %d bytes, coded %d', [Length(plain), Length(coded)]));
   end;

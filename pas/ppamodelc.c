@@ -12,7 +12,8 @@
 #include <stdint.h>
 
 #define NCTX 8
-#define NIN (NCTX + 2)   /* the contexts, the match model and a bias */
+#define NIN (NCTX + 2)   /* the contexts, the match model and a bias; then the
+                            expected bytes of version 7 (st[NCTX + 2], [NCTX + 3]) */
 #define NINP 12          /* a weight set's row: NIN and zeros (ppamodel's NINP) */
 
 /* The mixer works on whole rows, NINP lanes, in GCC's and clang's vector
@@ -71,9 +72,11 @@ typedef struct {
   uint8_t *cv;
   intptr_t cvW, cvH, pass, yy;
   const uint8_t *passOf;
-  /* the 16-bit model (stream version 7: sample16 = 2): the counters of its
-     expected byte, [8 states][2] */
+  /* the expected bytes of stream version 7: their counters, [24 states][2]
+     (0 to 7 the 16-bit model's, 8 to 15 and 16 to 23 the two of 8-bit
+     samples), and whether an image of 8-bit samples (or fewer) takes them */
   ctr_t *e16c;
+  intptr_t expect8;
 } rowargs_t;
 
 static inline uint32_t hash3(uint32_t a, uint32_t b, uint32_t c) {
@@ -164,7 +167,7 @@ void ppam_row(rowargs_t *a) {
     int W, N, NW, NE, grad, avg, res, act;
     uint32_t base[NCTX], bkt[NCTX], idx[NCTX];
     int32_t st[NINP];
-    int e16 = -1, e16b = 0;
+    int e16 = -1, e16b = 0, e2 = -1, e2b = 0;
     for (int i = NIN; i < NINP; i++) st[i] = 0;
     if (++k == bpp) k = 0;
     if (a->cv) {
@@ -330,6 +333,14 @@ void ppam_row(rowargs_t *a) {
         base[5] = hash3((uint32_t)k, (uint32_t)clamp255(grad + (k > 1 ? (res + res2) / 2 : res)) | ((uint32_t)(res2 + 256) << 8), 7);
         base[6] = hash3((uint32_t)k, (uint32_t)clamp255(2 * N - NN) | ((uint32_t)clamp255(2 * W - WW) << 8), 8);
       }
+      if (a->expect8) {
+        /* samples of 8 bits or fewer (version 7): two expected bytes, as the
+           match model's: the gradient corrected by the channels before's
+           residuals, and N corrected by the channel before's change from
+           its own N; their counters by the activity */
+        e16 = clamp255(grad + (k > 1 ? (res + res2) / 2 : res)); e16b = 8 + act;
+        e2 = clamp255(N + dN); e2b = 16 + act;
+      }
       if (a->sample16 == 1) {
         /* 16-bit samples: predicted as 16-bit values. The high byte by the
            prediction's top bits; the low one by what the prediction leaves
@@ -459,8 +470,13 @@ void ppam_row(rowargs_t *a) {
         st[NCTX] = mexp ? sp : -sp;
       } else st[NCTX] = 0;
       st[NCTX + 1] = 256;
-      /* the 16-bit model's expected byte, while the bits so far agree */
-      int eexp = -1;
+      /* the expected bytes (version 7), while the bits so far agree */
+      int eexp = -1, eexp2 = -1;
+      if (e2 >= 0 && ((uint32_t)(e2 | 256) >> (j + 1)) == partial) {
+        eexp2 = (e2 >> j) & 1;
+        int sp = stretch[(a->e16c[e2b * 2 + eexp2].q ^ 0x8000) >> 4];
+        st[NCTX + 3] = eexp2 ? sp : -sp;
+      } else st[NCTX + 3] = 0;
       if (e16 >= 0 && ((uint32_t)(e16 | 256) >> (j + 1)) == partial) {
         eexp = (e16 >> j) & 1;
         int sp = stretch[(a->e16c[e16b * 2 + eexp].q ^ 0x8000) >> 4];
@@ -544,6 +560,7 @@ void ppam_row(rowargs_t *a) {
         ctr_update(c, (bit == mexp) ? 65535 : 1, recip, nmax);
       }
       if (eexp >= 0) ctr_update(&a->e16c[e16b * 2 + eexp], (bit == eexp) ? 65535 : 1, recip, nmax);
+      if (eexp2 >= 0) ctr_update(&a->e16c[e2b * 2 + eexp2], (bit == eexp2) ? 65535 : 1, recip, nmax);
       partial = partial * 2 + (uint32_t)bit;
     }
     if (!enc) row[xx] = (uint8_t)(partial & 0xFF);
