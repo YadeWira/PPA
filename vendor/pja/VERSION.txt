@@ -1,11 +1,11 @@
-PJA 0.9.13 (tag v0.9.13, commit 978faeb), https://github.com/YadeWira/PJA,
-from the vendor tarball pja-0.9.13-zpaqstd.tar.gz of its release (sha256
-3d97bca202200ccb65c3bfb36d73fcb1f1fadb567b5c55b45169c22b57194a83, as its
+PJA 0.9.15 (tag v0.9.15, commit 354981d), https://github.com/YadeWira/PJA,
+from the vendor tarball pja-0.9.15-zpaqstd.tar.gz of its release (sha256
+e354944d21d6c1eb108f355dfe7b39b18a761f2c07dcff8c24ed21e22c87b40a, as its
 SHA256SUMS says), copied unmodified, as zpaq-std, PMPA and POA vendor it
 (two PJA codecs do not fit in one program).
 
 PPA uses it for the JPEG inside a JNG (its JDAT, and JDAA for the alpha):
-pjacodec.Compress, pjacodec.Decompress. PJA 0.9.13 reads every stream PJA
+pjacodec.Compress, pjacodec.Decompress. PJA 0.9.15 reads every stream PJA
 0.6.1 wrote, so PPA still reads every .ppa of a JNG it wrote before; one
 PPA writes now may carry a PJA stream an older PPA refuses as a newer
 one's. MIT (LICENSE); NOTICE has PJA's third-party notes.
