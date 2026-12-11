@@ -22,7 +22,7 @@ over a large corpus, is the oracle for the whole project.
 | 1 | `ppapng` | file ↔ chunks + one data stream per image (IDAT, fdAT, JDAT, JDAA) + what is needed to cut them into the same chunks | done |
 | 2a | `ppadeflate` | zlib stream ↔ the bytes it holds + every choice its encoder made (blocks, codes, tokens, pad bits): the same bits back | done |
 | 2b | `ppazlib` | those choices predicted from the bytes the way zlib makes them, only the differences kept (our own preflate) | in progress: zlib's choices exact |
-| 2 | `ppapreflate` | one deflate stream's API, independent of PNG (for PDA too): stream ↔ its bytes + a recipe (the framing, and how the deflate data is made: kind 0, zlib's parameters; kind 1, and zlib's flushes and parameter changes; kind 2, miniz's flags or libdeflate's level; kind 3, a predictor and its corrections; `PREFLATE.md`), checked bit for bit; the codec keeps each image stream's recipe | kind 0 (zlib's parameters exact), written as stream version 2 writes it; kinds 1 (zlib's flushes), 2 (miniz exact) and 3 (a zlib-like predictor and corrections: any stream) in codec stream version 3; kind 2's libdeflate (its own compressor) in version 4 |
+| 2 | `ppapreflate` | one deflate stream's API, independent of PNG (for PDA too): stream ↔ its bytes + a recipe (the framing, and how the deflate data is made: kind 0, zlib's parameters; kind 1, and zlib's flushes and parameter changes; kind 2, miniz's flags or libdeflate's level; kind 3, a predictor and its corrections; `PREFLATE.md`), checked bit for bit; the codec keeps each image stream's recipe | kind 0 (zlib's parameters exact), written as stream version 2 writes it; kinds 1 (zlib's flushes), 2 (miniz exact) and 3 (a zlib-like predictor and corrections: any stream) in codec stream version 3; kind 2's libdeflate (its own compressor) in version 4, zopfli in 5 and its Rust port in 6, zlib-ng in 7 |
 | 3 | `ppapixels` | filtered scanlines ↔ pixels + each line's filter, interlaced or not | done |
 | 4 | `ppaarith` | binary arithmetic coder, adaptive bit counters, stretch and squash | done |
 | 5 | `ppastatic`, `ppafast`, `ppamodel` | modelling the pixels (three models, chosen by image and level: never the slow one for an image the others take with `-1`, the slow one for all with `-3`), the deflate corrections and the raw bytes | static and fast models; slow one, second version |
@@ -212,7 +212,7 @@ with a prototype of each when the ZPAQL is written.
 ## Layer 6: the stream
 
 `ppacodec.Compress` takes a whole file. The stream is one version byte
-(`STREAM_VERSION`: 7 since 0.8.0, the Adam7 model and the slow model's second form, versions 4 to 6 the
+(`STREAM_VERSION`: 7 since 0.8.0, the Adam7 model, the slow model's second form and kind 2's zlib-ng, versions 4 to 6 the
 deflate recipes of libdeflate and zopfli (below); 3 since 0.3.0, each image's deflate recipe of any kind;
 2 since 0.1.1, the static model's 320 contexts; 1, PPA 0.1.0's; all still
 read; a file is written with the oldest version that holds it, never newer
@@ -234,9 +234,13 @@ And each image stream kept as an **image** follows, band by band, a
 substream each: for the images of 8-bit samples that are not a palette,
 `EncodeImageStatic` (its own bytes, below), `CodeImageFast` or
 `CodeImageBand`, as the choice below says; `CodeImageBand` for the others,
-and for every image with `-3` (`--max`). A non-interlaced image goes in horizontal
-bands of at least 2 MB unfiltered (`BAND_BYTES`), at most 16; an
-interlaced one in one. Each band has its own model and reads nothing
+and for every image with `-3` (`--max`), but `CodeImageAdam` for an
+interlaced image of 8- or 16-bit samples there and wherever the slow model
+would code it (from version 7). A non-interlaced image goes in horizontal
+bands: nb = its filtered bytes (the filter bytes counted) div 2 MiB
+(`BAND_BYTES`), at least 1 and at most 16 (`MAX_BANDS`); each band
+ceil(height / nb) rows, the last the rest (so there may be fewer than nb);
+an interlaced one in one. Each band has its own model and reads nothing
 before its own first line (its first line has none above, its match model
 looks no further back): bands are coded and decoded in parallel, on the
 codec's threads. The count depends only on the image, so the file is the
@@ -260,7 +264,9 @@ follows the deflate data) and how the deflate data is made from the bytes:
 
 - **kind 0**, zlib's four parameters: looked for first, and all a version 2
   stream holds (in its own layout: `RecipeBytesV2`). A file whose images are
-  all kind 0 is a version 2 stream, the very one PPA 0.2 wrote.
+  all kind 0 is a version 2 stream, the very one PPA 0.2 wrote, when none of
+  them takes the slow or the Adam7 model (from 0.8.0, version 7 if one
+  does).
 - **kind 1**, zlib with its flushes and parameter changes, **kind 2**,
   miniz's flags (its deflate ported exactly), and **kind 3**, a
   predictor's parameters and the corrections that make any deflate stream
@@ -269,7 +275,9 @@ follows the deflate data) and how the deflate data is made from the bytes:
   only in a file with such an image; **kind 2's zopfli** (zopfli's own
   deflate with the stream's options: zopflipng's, advpng -z4's), version
   5, and its variant 1, the Rust port (oxipng's `--zopfli`), version 6, at the default level only for images of up to 64 KiB of bytes (its
-  rebuild is a zopfli run, about 0.2 MB/s), at `-3` for any. Every image's
+  rebuild is a zopfli run, about 0.2 MB/s), at `-3` for any; **kind 2's
+  zlib-ng** (zlib-ng 2.3.3's own deflate with the stream's parameters and
+  the way it was fed: Fedora's zlib, python-zlib-ng), version 7. Every image's
   recipe is then written in `RecipeBytes`' format, after its length, and
   read once the image's size is known (a flow's events are checked against
   the bytes they are for; the recipe must use all of its bytes). Such an
@@ -287,8 +295,8 @@ libdeflate 12, rebuilds at 0.4 MB/s. A JNG's JPEG (JDAT, JDAA) is
 kept as **PJA's stream** (`pjacodec.Compress`, which verifies it, with
 version 7's model) when PJA takes it and makes it smaller, in a substream
 of its own after the bands; `Decompress` gives it back with
-`pjacodec.Decompress`, the JPEG's length (from its chunks) as the cap, and
-it must have exactly that length. Anything else is kept as its bytes: the
+`pjacodec.Decompress`, the JPEG's length (from its chunks) + 1,024 as the
+cap, and it must have exactly that length. Anything else is kept as its bytes: the
 13 streams of the corpus no zlib parameters give, a JPEG PJA does not take.
 PJA keeps its models in threadvars, which FreePascal does not free when a
 thread ends: `ppathreads` runs `pjamodel.ReleaseThreadModels` at the end of
@@ -300,7 +308,64 @@ raises: a damaged or hostile stream gives False and a reason. Every count
 and length in the structure is checked against what it can be; the chunks
 of each image stream must add up to the stream's length before the file
 is put together; and each image is capped before it is decoded: an image
-stream of L bytes holds at most 1,100 L.
+stream of L bytes holds an image and bytes after it of at most 1,100 L +
+1,024, all the images together at most 2 GiB and 1,100 x the file's size +
+1,024 (`MAX_INFLATE_RATIO`, `MAX_TOTAL_IMAGE_BYTES`).
+
+### The stream, byte by byte
+
+What a decoder reads, in order (`ppacodec.Decompress`). Numbers marked
+*varint* are unsigned LEB128 (7 bits a byte, low first); PPA writes them
+minimal, and the reader takes a longer form of the same value too. `u32 BE`
+is 4 bytes, big-endian.
+
+1. **Version**, one byte: 1 to 7. Above 7, a newer PPA's (refused before
+   anything else is read); 0, damage.
+2. **Substream table**: their count (*varint*, at least 1), then each one's
+   length (*varint*). The lengths must add up to exactly the rest of the
+   stream; the substreams follow, one after another.
+3. **Substream 0**, an arithmetic stream (layer 4): the structure's length
+   in 32 direct bits (at most the file's size + 1 MiB), the structure's
+   bytes through a byte model, then each image stream kept as bytes, in
+   order, through a second byte model that goes on from one to the next.
+4. **The structure**, which must be read to its last byte:
+   - the file's kind, a byte: 0 PNG, 1 MNG, 2 JNG;
+   - the chunk count (*varint*, at most 2^22 and the file's size / 12 + 1);
+     for each chunk its type (`u32 BE`), its length (*varint*, at most
+     2^31 - 1), a flags byte (bit 0: its CRC is right; bit 1: its data
+     belongs to an image stream; any other bit refused), its CRC (`u32 BE`)
+     only when bit 0 is clear, then with bit 1 the image stream's number
+     (*varint*; an fdAT's sequence number follows, `u32 BE`), without it
+     the chunk's data;
+   - the bytes after the end chunk: their length (*varint*) and the bytes;
+   - the image stream count (*varint*, at most the chunk count); for each,
+     its kind (a byte: 0 IDAT, 1 fdAT, 2 JDAT, 3 JDAA), the chunk of its
+     image header + 1 and an fdAT's fcTL chunk + 1 (*varint*s, 0: none),
+     its mode (a byte, below), and for an image mode its recipe (version 3
+     and later: its length, *varint*, and `RecipeBytes`; versions 1 and 2:
+     `RecipeBytesV2`, doc/PREFLATE.md) and the bytes after its image (their
+     length, *varint*, and the bytes).
+5. **Substreams 1 on**: each image's bands, in stream order and top to
+   bottom (one substream each: an arithmetic stream of the model its mode
+   names, or the static model's own, `ppastatic`), then each JPEG's PJA
+   stream, in stream order. Their count must be 1 + the bands + the JPEGs.
+
+**Modes**: 0 bytes, 1 the slow model, 2 a JPEG through PJA, 3 the fast
+model, 4 the static model, 5 the Adam7 model (version 7 and later).
+
+**Refused as damage**, besides any count, length or cap above: a mode
+above 5; mode 5 in a stream below version 7, or for an image that is not
+interlaced with 8- or 16-bit samples; mode 2 for IDAT or fdAT; modes 3 and
+4 for an image the fast and static models do not take (8-bit gray, gray
+and alpha, RGB, RGBA); a recipe whose version (`RecipeVersion`) is above
+the stream's; an image stream whose chunks do not add up to it.
+
+**The models are their code**: the contexts, hashes, counters, mixers and
+APMs of `ppamodel.pas` (and `ppamodelc.c`, which gives the same bits),
+`ppafast.pas`, `ppastatic.pas` and the coder of `ppaarith.pas` are the
+specification of what an image substream holds; this document describes
+them, it does not replace them. The slow model's form follows the version
+byte: the first below 7, the second from 7 (`SLOW7_VERSION`).
 
 A model's millions of counters start at 1/2 without a loop: their
 probability is kept as p xor $8000, so the zeros a new array comes with
@@ -359,9 +424,11 @@ previous channel's change from its W and N + its change from its N, are now
 the two that matter most (33 KB and 15 KB).
 
 The model now: 8 contexts (W; N; N + dN; the average with NE; W + dW; the
-gradient corrected by the residuals of the channels before; the linear
-extrapolations 2N - NN and 2W - WW, or for 16-bit samples the 16-bit
-predictions; the whole pixel above with this pixel's bytes so far), a match
+gradient corrected by the residuals of the channels before, or for 16-bit
+samples the 16-bit gradient; the linear extrapolations 2N - NN and 2W -
+WW, or for 16-bit samples the 16-bit average; each 16-bit one shr 4 on the
+high byte and relative to the high byte on the low byte; the whole pixel
+above with this pixel's bytes so far), a match
 model, a bias; two weight sets (channel and bit; activity and bit)
 averaged; an APM; the counters by nibble in tables of 2^22. The C loop and
 the Pascal reference give the same streams.
@@ -691,9 +758,11 @@ Pascal reference give the same streams (`measure_model -a`, `tests/adam7`).
 interlaced image of 8 or 16 bits, the Adam7 model is: at `-3` it takes every
 such image, at `-2` it is the slow one of `ChooseModel`'s trial (whole
 images up to `INTERLACED_TRY_BYTES`, as before: a larger interlaced image
-takes the static model there), at `-1` never. A file holding an image of
-this model is a version 7 stream; every other file is written as before,
-so 0.7 reads it.
+takes the static model there), at `-1` never. An interlaced image of 16
+bits, or an 8-bit palette, takes it at every level, `-1` too (as a
+non-interlaced one takes the slow model: the fast and static models do not
+take them). A file holding an image of this model is a version 7 stream
+(so is any file with an image of the slow model: below).
 
 ## Layer 5, the 16-bit model (10/12/2026)
 
@@ -726,18 +795,24 @@ back:
   corrected gradient's; for the low byte, the high byte where W and N
   repeat theirs, else what the gradient leaves once the high byte is known.
 
+Of the low byte's three predictions, the average and the corrected
+gradient carry the activity; 2N - NN with the average of W and NE does not.
+
 On the canvas of the Adam7 model the same: the high byte's contexts on the
 neighbours' whole samples (the channel before's residual taken over the
-average of its own neighbours), the low byte's average relative to the high
-byte, the expected byte.
+average of its own neighbours), the low byte's context and expected byte
+the corrected average (the average + the channel before's residual)
+relative to the high byte.
 
 Measured, the model alone: the 17 images of 16 bits 5,111,411 -> 4,925,902
 bytes (-3.6%), each smaller: RGB and RGBA -5 to -7.5% (a photo's 16-bit
 RGB now below its 8-bit form), gray -1 to -4%, Jupiter -3.3%; the 15
 interlaced ones with the Adam7 model 3,470,992 -> 3,408,387 (-1.8%, RGB
--3%). Images of 8 bits code as before, and a version 6 stream as before
-(`measure_model -o`: the model of 0.1.0 to 0.7.x). A file with an image of
-16 bits that takes the slow model is a version 7 stream.
+-3%). A version 6 stream decodes as before (`measure_model -o`: the model
+of 0.1.0 to 0.7.x); images of 8 bits change in version 7 too (below). The
+form follows the stream's version byte, not the image: below 7 the first
+form for every image, from 7 the second. A file with an image of the slow
+model is a version 7 stream.
 
 ### Samples of 8 bits: two expected bytes
 

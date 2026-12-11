@@ -79,7 +79,7 @@ type
     kind: Integer;                   { RECIPE_ZLIB, RECIPE_ZLIB_FLOW, RECIPE_ENCODER, RECIPE_CORR }
     prm: TZlibParams;                { zlib's parameters (kind 1: at the start; kind 3: none) }
     flow: TZlibFlow;                 { kind 1: its flushes and parameter changes }
-    encoder: Integer;                { kind 2: ENC_MINIZ, ENC_LIBDEFLATE }
+    encoder: Integer;                { kind 2: ENC_MINIZ, ENC_LIBDEFLATE, ENC_ZOPFLI, ENC_ZLIBNG }
     mz: TMinizParams;                { kind 2, miniz: its flags and build }
     ldf: TLdfParams;                 { kind 2, libdeflate: its variant and level }
     zop: TZopParams;                 { kind 2, zopfli: its variant and options }

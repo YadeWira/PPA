@@ -156,8 +156,9 @@ stream, bit for bit.
   context, or none, rebuilds it. Which recipe is found, when several give
   the same stream, may.
 - **A recipe's bytes:** a version byte, the codec stream version that holds
-  its encoder (3 to 6 in 0.7.0), then `RecipeBytes` (`PREFLATE.md`). A
-  recipe of a version above the library's is `PPA_E_VERSION`; a damaged one
+  its encoder (3 to 6 in 0.7.0, 3 to 7 from 0.8.0; exactly that one: another
+  is `PPA_E_DATA`), then `RecipeBytes` (`PREFLATE.md`) with a tail length of
+  0. A recipe of a version above the library's is `PPA_E_VERSION`; a damaged one
   is `PPA_E_DATA`, or may give another stream. So may the wrong bytes: the
   caller checks the stream against what it keeps (a hash).
 - **Not deflate:** a stream no inflate takes (a bad block type, a code

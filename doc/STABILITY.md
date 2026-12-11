@@ -19,15 +19,18 @@ What may always change: speed, the encoder's choices (which model an image
 takes, the bands, zlib's parameters it finds first), and the files PPA
 takes (more, never fewer). For the same file a later release may write
 other bytes, in a format every later release reads. A release that meets a
-version it does not know refuses it cleanly, before decoding: "made by a
-newer PPA" (`feFutureVersion`, `feFutureStream`; `PPA_E_VERSION` in the
-library; "Unsupported Method" in 7-Zip), never reads it as something else.
+version it does not know refuses it cleanly: "made by a newer PPA"
+(`feFutureVersion`, `feFutureStream`; `PPA_E_VERSION` in the library;
+"Unsupported Method" in 7-Zip), never reads it as something else. A
+`.ppa` or codec stream version is refused before decoding; a JNG's PJA
+stream or a filter record of a later PPA when it is met (what came before
+it may have been decoded or written already).
 
 ## The `.ppa` file
 
 `doc/FORMAT.md`. Magic `PPA\x01`, format version 1 (written since 0.1.0);
 the stored flag; the descriptor with the original's size, BLAKE3-128 and
-extension. A version past 1 is a newer PPA's.
+extension. A version past 1 is a newer PPA's; version 0 is not a `.ppa`.
 
 ## The codec stream
 
@@ -37,11 +40,11 @@ extension. A version past 1 is a newer PPA's.
 |---|---|---|---|
 | 1 | 0.1.0 | every release | the first: the structure, zlib's parameters, the three pixel models (slow, fast, static with 64 contexts), a JNG's JPEG through PJA's stream 7 |
 | 2 | 0.1.1 | 0.1.1 and later | the static model's 320 contexts (the channel before's residual in five levels) |
-| 3 | 0.3.0 | 0.3.0 and later | each image's deflate recipe in `RecipeBytes`' format 2 (doc/PREFLATE.md): zlib with its flushes (kind 1), miniz by its flags (kind 2) and any deflate stream through a predictor and its corrections (kind 3); a file whose images are all zlib's alone is still written as version 2 |
+| 3 | 0.3.0 | 0.3.0 and later | each image's deflate recipe in `RecipeBytes`' format 2 (doc/PREFLATE.md): zlib with its flushes (kind 1), miniz by its flags (kind 2) and any deflate stream through a predictor and its corrections (kind 3); a file whose images are all zlib's alone is still written as version 2 (from 0.8.0, when none of them takes the slow or the Adam7 model) |
 | 4 | 0.4.0 | 0.4.0 and later | version 3, and kind 2's libdeflate (encoder 2: oxipng's streams, rebuilt by libdeflate's own compressor at their level); written only when an image's recipe is libdeflate's, so 0.3.0 reads every other file 0.4.0 writes |
 | 5 | 0.5.0 | 0.5.0 and later | version 4, and kind 2's zopfli (encoder 3: zopflipng's and advpng -z4's streams, rebuilt by zopfli's own deflate with their options; at the default level only for images of up to 64 KiB of bytes); written only when an image's recipe is zopfli's, so 0.4.0 reads every other file |
 | 6 | 0.6.0 | 0.6.0 and later | version 5, and zopfli's variant 1, the Rust port (oxipng's `--zopfli`: the zopfli crate 0.8, whose optimal pass differs from 1.0.3's in three places); written only when an image's recipe is that variant, so 0.5.0 reads every other file |
-| 7 | 0.8.0 | 0.8.0 and later | version 6, and the Adam7 model (an interlaced image of 8- or 16-bit samples coded on the whole image as far as it is known, `MODE_ADAM`), and the slow model's second form (16-bit samples: contexts on whole samples and an expected byte, with the slow or the Adam7 model; 8 bits or fewer: two expected bytes), and kind 2's zlib-ng (encoder 4: Fedora's zlib, python-zlib-ng and the programs over them, rebuilt by zlib-ng's own deflate with their parameters and the way they fed it: libpng's rows, Python's output blocks); written when an image takes the slow or the Adam7 model or its recipe is zlib-ng's, so 0.6.0 reads the files of the static and the fast models whose recipes are not zlib-ng's |
+| 7 | 0.8.0 | 0.8.0 and later | version 6, and the Adam7 model (an interlaced image of 8- or 16-bit samples coded on the whole image as far as it is known, `MODE_ADAM`), and the slow model's second form (16-bit samples: contexts on whole samples and an expected byte, with the slow or the Adam7 model; 8 bits or fewer: two expected bytes), and kind 2's zlib-ng (encoder 4: Fedora's zlib, python-zlib-ng and the programs over them, rebuilt by zlib-ng's own deflate with their parameters and the way they fed it: libpng's rows, Python's output blocks); written when an image takes the slow or the Adam7 model or its recipe is zlib-ng's, so 0.6.0 to 0.7.3 read the files of the static and the fast models whose recipes are not zlib-ng's. zlib-ng is version 2.3.3's deflate (`vendor/zlib-ng`), whose output is that of 2.1 without SIMD, 2.2 and 2.3 |
 
 A recipe format, once a stream PPA wrote holds it, gives the same deflate
 stream for every recipe it accepts, forever: `tests/recipes/` holds
@@ -56,17 +59,22 @@ stream version, each written by the first release that writes it (every
 model, recipe kind and encoder: `tests/README.md`, `tests/mkref.sh`);
 `pas/tests/cli.sh` extracts them with every build, on the six platforms,
 and compares them with the files they hold: a published version stays
-readable. 0 is never written; a
-version past the reader's own is refused as a newer PPA's. A JNG's JPEG
+readable (version 7's are this tree's until 0.8.0 is published, made again
+on purpose if version 7 changes before). Version 0 is never written and is
+refused as damage; a version past the reader's own is refused as a newer
+PPA's. A JNG's JPEG
 carries PJA's codec stream, whose versions PJA keeps (its
 `doc/STABILITY.md`); one PPA's vendored PJA does not know is refused the
 same way.
 
 ## The library and 7-Zip
 
-`doc/LIBRARY.md`. The filter's stream, `PPAF` version 1: records 00 raw,
-01 file (its size and its bare codec stream), FF end. Record tags 02 to FE
-are left for later records: a decoder that meets one stops with
+`doc/LIBRARY.md`. The filter's stream, `PPAF` version 1 (written since
+0.1.1): records 00 raw (a LEB128 length, 1 to 256 KiB, and the bytes), 01
+file (the file's size, 1 to 256 MiB, and its bare codec stream's length,
+at least 1 and below the size, both LEB128, then the stream), FF end. The
+reader takes LEB128 of up to 10 bytes, minimal or not. Record tags 02 to
+FE are left for later records: a decoder that meets one stops with
 `PPA_E_VERSION`, as it does at a `PPAF` version past its own or at a file
 record whose codec stream is of a later version.
 
@@ -75,11 +83,12 @@ new functions may come, and new error codes: a caller treats a code it
 does not know as an error.
 
 The recipes of `ppa_deflate_analyze` (since 0.7.0, one deflate stream at a
-time): a version byte, the codec stream version that holds the recipe's
-encoder (3 to 7), then `RecipeBytes` (format 2, `PREFLATE.md`) with no
-tail. They follow the codec stream's rule: every later release rebuilds
-them bit for bit, and a recipe of a version past its own is
-`PPA_E_VERSION`.
+time): a version byte, max(3, the codec stream version that holds the
+recipe: `RecipeVersion`), from 3 to 7, then `RecipeBytes` (format 2,
+`PREFLATE.md`) with a tail length of 0 and nothing after. A version byte
+that is not exactly that one, or below 3, is `PPA_E_DATA`. They follow
+the codec stream's rule: every later release rebuilds them bit for bit,
+and a recipe of a version past its own is `PPA_E_VERSION`.
 
 7-Zip method: `PPA`, one stream, today under 7-Zip's experimental ID
 `03 7F 11` (beside PJA's `03 7F 01` and `03 7F 02`). 1.0.0 brings an ID of
@@ -90,7 +99,7 @@ every release after.
 
 | codec | published | takes | stream | ZPAQL |
 |---|---|---|---|---|
-| `ppa1` | 0.2.0 | PNG, APNG, MNG whose every image is 8-bit gray, gray+alpha, RGB or RGBA (no JNG), up to 7 MiB of image a file | codec stream version 2, every image with the static model, the rest as bytes | `pas/plugin/ppa1zpaql.inc`, 19,264 bytes, `comp 0 0 $3 $4 0` |
+| `ppa1` | 0.2.0 | PNG, APNG, MNG whose every image is 8-bit gray, gray+alpha, RGB or RGBA, interlaced or not (no JNG), up to 7 MiB a file of filtered image bytes and a fixed cost per image, within the decoder's memory (H at most 2^26, M at most 2^28: `ppazpaqlargs.pas`) | codec stream version 2, every image with the static model, the rest as bytes | `pas/plugin/ppa1zpaql.inc`, a ZPAQL PCOMP of 19,264 bytes, `comp 0 0 $3 $4 0` |
 
 `pas/plugin/VENDOR.md` has the rest (queries, `+rcmd`); every release
 carries the sources as `ppa-<tag>-zpaqstd.tar.gz`. What `ppa1` takes and

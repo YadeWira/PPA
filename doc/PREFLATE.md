@@ -18,9 +18,10 @@ and the baselines are in `tools/preflate/` (README.md, BASELINE.md).
   it alone: it asks `FindRecipe` for kind 0 (`maxKind = RECIPE_ZLIB`), and
   an image whose stream needs another kind is kept as its bytes.
 - **Codec stream version 3** (M4, PPA 0.3.0) holds any kind in
-  **`RecipeBytes`**' format, below. Kind 0 is looked for first, so a file
-  whose images are all zlib's alone is still written as version 2, the
-  same `.ppa` as before (M4's hash gate). Format 2, published with
+  **`RecipeBytes`**' format, below. Kind 0 is looked for first and needs
+  only version 2: a file is written in the oldest version that holds every
+  recipe and every image model (CODEC.md, "Layer 6"), so one whose images
+  are all zlib's alone, of the static and fast models, is still version 2. Format 2, published with
   0.3.0 (kinds 0 to 3), is frozen by the versioning rule.
 - **Codec stream version 4** (M6, PPA 0.4.0) is version 3 and one more
   value: kind 2's encoder 2, libdeflate. The same format 2; a file is
@@ -37,10 +38,16 @@ and the baselines are in `tools/preflate/` (README.md, BASELINE.md).
   port (oxipng's `--zopfli`): written only for such an image, so 0.5.0
   refuses it as a newer PPA's. A version 5 stream holding variant 1 is
   damage.
+- **Codec stream version 7** (M7, PPA 0.8.0) is version 6 and kind 2's
+  encoder 4, zlib-ng (with the Adam7 model and the slow model's second
+  form: CODEC.md). A version 6 stream holding encoder 4 is damage.
 - **libppa's `ppa_deflate_*`** (M8, PPA 0.7.0): one stream at a time,
-  for PDA. A recipe there is a byte, the codec stream version that holds
-  its encoder (`RecipeVersion`, 3 at least), and `RecipeBytes` with no
-  tail: the bytes after the stream are the caller's (`consumed`).
+  for PDA. A recipe there is a byte, max(3, `RecipeVersion`), which the
+  reader requires exactly (another, or one below 3, is damage; above its
+  own `STREAM_VERSION`, a newer PPA's), then `RecipeBytes` with a tail
+  length of 0 and nothing after it: the bytes after the stream are the
+  caller's (`consumed`), and the plain length a recipe is read with
+  (zlib-ng's runs) is the caller's.
 
 ## Kinds
 
@@ -48,7 +55,7 @@ and the baselines are in `tools/preflate/` (README.md, BASELINE.md).
 |---|---|---|---|
 | 0 | `RECIPE_ZLIB` | zlib's parameters: level, strategy, memLevel, windowBits | 0.1.0 (codec v2) |
 | 1 | `RECIPE_ZLIB_FLOW` | kind 0's parameters at the start, and a **flow**: the flushes and parameter changes zlib made along the stream, and which zlib made them | M2 (codec v3, M4) |
-| 2 | `RECIPE_ENCODER` | another encoder, exactly: which (`ENC_MINIZ`, miniz's tdefl; `ENC_LIBDEFLATE`, libdeflate) and its parameters (miniz: its flags and build; libdeflate: its variant and level; zopfli: its variant and options) | M5 (codec v3), M6 (libdeflate, codec v4), M9 (zopfli, codec v5) |
+| 2 | `RECIPE_ENCODER` | another encoder, exactly: which (`ENC_MINIZ`, miniz's tdefl; `ENC_LIBDEFLATE`, libdeflate; `ENC_ZOPFLI`, zopfli; `ENC_ZLIBNG`, zlib-ng) and its parameters (miniz: its flags and build; libdeflate: its variant and level; zopfli: its variant and options; zlib-ng: its parameters and feed) | M5 (codec v3), M6 (libdeflate, codec v4), M9 (zopfli, codec v5; variant 1, v6), M7 (zlib-ng, codec v7) |
 | 3 | `RECIPE_CORR` | a zlib-like predictor (`ppacorr`) and the **corrections** that make what it predicts the stream: any stream `ppadeflate` reads | M3a, M3b (codec v3, M4) |
 | 4 | | reserved: cost-guided predictor plus corrections | |
 
@@ -56,7 +63,10 @@ Every kind also carries the **framing**, as layer 2a records it: bare
 deflate or zlib (its two header bytes as written, never recomputed),
 whether the 4 bytes after the data are its Adler-32, the bits after the
 last block (`endPad`), and whatever follows (`tail`; a wrong Adler-32 is
-there).
+there). Bare deflate is an input of encoders 1 and 4 as well: miniz
+writes the zlib header and Adler-32 itself, and zlib-ng's window bits are
+negated for a bare stream, so with its out modes 1 to 3 the header and the
+Adler-32 count in the output room.
 
 ### Kind 1: a flow
 
@@ -373,7 +383,7 @@ chains over every position: zlib's hash over 3 bytes (`hbits` 8..16 bits,
 the predictor's own search), and two of the corrections' own, a 16-bit
 multiplicative hash of 3 bytes (`Hash3x`) and one of 4 bytes (`Hash4`),
 each defined on the bytes' values, the first lowest, the same on every
-machine. With `flags` bit 4 (`PF_LONGEST`) clear, the search is zlib's
+machine. With `flags` 4 (`PF_LONGEST`) clear, the search is zlib's
 `longest_match` on its chain (`chain` 1..4096 candidates, `nice`, `good`:
 the chain / 4 when the match to beat is that long; candidates up to
 `maxDist` back, position 0 never one). With `PF_LONGEST`, the search is
@@ -485,7 +495,9 @@ before the last (if two have it).
 ### RecipeBytes (format 2)
 
 All integers are bytes or varints (7 bits a byte, low first, the high bit
-set on all but the last).
+set on all but the last; at most 9 bytes, a value above its field's range
+refused). PPA writes them minimal; the reader takes a longer form of the
+same value too.
 
 ```
 byte    format              RECIPE_FORMAT = 2
@@ -496,15 +508,15 @@ kind 2: everything below it instead:
                             4 (zlib-ng: codec stream version 7)
   encoder 1:
     byte    variant         0..1
-    varint  flags           the bits of MZ_FLAGS only
+    varint  flags           the bits of MZ_FLAGS ($F4FFF) only
   encoder 2:
     byte    variant         0
     varint  level           1..12
   encoder 3:
-    byte    variant         0
+    byte    variant         0..1 (1, the Rust port: codec stream version 6)
     varint  iterations      1..1000
     byte    flags           0..3
-    varint  bsMax           0..1000
+    varint  bsMax           0..1000 (0: no limit)
   encoder 4:
     byte    variant         0
     byte    level | strategy << 4      1..9, 0..4
@@ -515,7 +527,9 @@ kind 2: everything below it instead:
     byte    runs            0..16
     per run:
       varint  count         1..2^31 - 1
-      varint  size          1..2^31 - 1; the runs' bytes exactly plainLen
+      varint  size          1..2^31 - 1; with runs > 0, the runs' bytes
+                            (count x size, summed) exactly plainLen, refused
+                            as soon as the sum passes it
   framing (below)
 kind 3: everything below it instead:
   byte    version           PRED_VERSION = 2
@@ -543,7 +557,7 @@ kind 1:
   per event:
     varint  pos - previous pos   (the first from 0); the sum at most plain
     byte    kind            1..5
-    ZE_PARAMS: byte  level | strategy << 4
+    ZE_PARAMS: byte  level | strategy << 4   1..9, 0..4
 framing (as codec stream version 2's):
   byte    flags             1 bare deflate, 2 Adler-32 right; no other bit
   byte    header[0], header[1]
@@ -553,11 +567,16 @@ framing (as codec stream version 2's):
 ```
 
 `ReadRecipe(b, pos, plainLen, maxTail)` reads it with the plain length it is
-for. Every value is checked as it is read, before anything is allocated for
-it: the event count against `2 x plainLen + 2` and against the bytes left,
-each position against `plainLen`. The flow as a whole must then pass
-`ZlibFlowValid` (positions in order, at most 4 events at one position;
-parameters in range; a change of loop only right after a flush). Four is
+for. Every count and length is checked as it is read, before anything is
+allocated for it: the event count against `2 x plainLen + 2` and against
+the bytes left, each position against `plainLen`; a kind's parameters are
+checked together once read (`RecipeValid`, `PredValid`, `ZngValid`: a
+refusal `rrBadParams`; a structural one `rrBad`). The flow as a whole must
+then pass `ZlibFlowValid`: positions in order; at most 4 events at one
+position, `ZE_PARAMS` counted; parameters in range; a change of loop
+(zlib's function: Huffman only, RLE, else level 1 to 3 fast and 4 to 9
+slow, `Z_FIXED` by its level) only at position 0 or right after a flush,
+the event before it in the list at the same position and not `ZE_PARAMS`. Four is
 not all zlib can make at one position: a flush weaker than or the same as
 the one before it there does nothing, but `Z_BLOCK` is the weakest, so
 `deflateParams`' own `Z_BLOCK`, the change, then a partial, a sync and a
@@ -628,7 +647,7 @@ flush, the old versions' second block. So:
 Format 1 was never published (M3b moved to format 2: kind 3's `tree`
 byte; the predictor and its models are `PRED_VERSION` 2, and kind 1's
 variant may carry `ZV_NO_TOO_FAR`); a format 1 recipe is refused. Format 2
-is the one codec stream version 3 holds.
+is the one codec stream versions 3 to 7 hold.
 
 ## Finding a flow (`FindZlibFlow`)
 
@@ -1043,7 +1062,7 @@ zopfli" above), in codec stream version 5.
   rebuilds all 742 through the C interface, with one context and with a
   fresh one each; 38,714 B of recipes; 4 threads with a context each give
   the same recipes; bytes after a stream left out (`consumed`); recipe
-  versions 7 to 255 `PPA_E_VERSION`; damaged recipes and cut streams an
+  versions 7 to 255 `PPA_E_VERSION` (then; today above `STREAM_VERSION`); damaged recipes and cut streams an
   error or other bytes, never a crash. The 85 golden vectors too, at the
   default level (zopfli's searched: 48 minutes; CI runs them at level 1
   and two of zopfli's at the default).

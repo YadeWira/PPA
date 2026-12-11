@@ -43,8 +43,9 @@ const
     corrections); 4, version 3's and kind 2's libdeflate (encoder 2: the
     same layout, a value a version 3 reader refuses); 5, and kind 2's
     zopfli (encoder 3); 6, and zopfli's variant 1 (the Rust port: oxipng's
-    --zopfli); 7, and the Adam7 model (MODE_ADAM), written only when an
-    image takes it. }
+    --zopfli); 7, and the Adam7 model (MODE_ADAM), the slow model's second
+    form (SLOW7_VERSION) and kind 2's zlib-ng (encoder 4), written when an
+    image takes the slow or the Adam7 model or its recipe is zlib-ng's. }
   STREAM_VERSION = 7;
   { the first version with the Adam7 model }
   ADAM_VERSION = 7;
