@@ -127,7 +127,11 @@ int PPA_CALL ppa_filter_decode(ppa_read_fn read, void *read_ctx, ppa_write_fn wr
    A context is one thread's (several threads: one each). It holds the
    cap on a stream's bytes and the last stream's recipe, tried first on the
    next one: a file's streams are mostly made alike, and the search is then
-   one encode. A recipe does not depend on the context that made it (any
+   one encode. For an encoder PPA does not emulate (code lengths neither
+   zlib's nor libdeflate's: a ZIP's PKZIP), the last such stream's
+   corrections parameters are tried too, and taken while their
+   corrections are not many more than the search's were (not at
+   PPA_DEFLATE_LEVEL_MAX, which always searches). A recipe does not depend on the context that made it (any
    context, or none, rebuilds it), only which recipe is found when several
    give the same stream may.
 

@@ -37,6 +37,10 @@
 #include <time.h>
 #endif
 
+/* the newest codec stream version (and recipe version) this PPA writes
+   (ppacodec's STREAM_VERSION): above it, a newer PPA's */
+#define STREAM_VERSION 7
+
 static int checks, failures;
 static void check(int ok, const char *what, const char *name) {
   checks++;
@@ -101,12 +105,12 @@ static void versions(const unsigned char *ppa, size_t pn) {
   check(ppa_decompress(p, pn, &back, &bn, 0, 1) == PPA_E_VERSION, "a .ppa of format version 2: PPA_E_VERSION", "");
   ppa_free(back); back = 0;
   memcpy(p, ppa, pn);
-  for (int v = 7; v < 256; v++) {
+  for (int v = STREAM_VERSION + 1; v < 256; v++) {
     p[37] = (unsigned char)v;
     bad += ppa_decompress(p, pn, &back, &bn, 0, 1) != PPA_E_VERSION;
     ppa_free(back); back = 0;
   }
-  check(bad == 0, "codec stream versions 7 to 255 in a .ppa: PPA_E_VERSION", "");
+  check(bad == 0, "codec stream versions above STREAM_VERSION in a .ppa: PPA_E_VERSION", "");
   p[37] = 0;
   check(ppa_decompress(p, pn, &back, &bn, 0, 1) == PPA_E_DATA, "codec stream version 0: PPA_E_DATA", "");
   ppa_free(back);
@@ -124,12 +128,12 @@ static void versions(const unsigned char *ppa, size_t pn) {
   }
   check(bad == 0, "filter records 02 to FE: PPA_E_VERSION", "");
   bad = 0;
-  for (int v = 7; v < 256; v++) {
+  for (int v = STREAM_VERSION + 1; v < 256; v++) {
     /* a file of 100 bytes whose codec stream (10 bytes) is version v */
     unsigned char s1[] = {'P', 'P', 'A', 'F', 1, 0x01, 100, 10, (unsigned char)v, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF};
     bad += filter_result(s1, sizeof s1) != PPA_E_VERSION;
   }
-  check(bad == 0, "a filter record whose codec stream is version 7 to 255: PPA_E_VERSION", "");
+  check(bad == 0, "a filter record whose codec stream is newer than STREAM_VERSION: PPA_E_VERSION", "");
   printf("what a newer PPA wrote: PPA_E_VERSION (.ppa, codec stream, filter version and records)\n");
 }
 
@@ -333,10 +337,10 @@ static int deflate_main(int argc, char **argv) {
         rv[0] = (unsigned char)v;
         r = ppa_deflate_rebuild(NULL, pl, pn, rv, rn, 0, &back, &bn, NULL);
         ppa_free(back); back = 0;
-        if (v > 6) bad += r != PPA_E_VERSION;
+        if (v > STREAM_VERSION) bad += r != PPA_E_VERSION;
         else if (v < 3) bad += r != PPA_E_DATA;
       }
-      check(bad == 0, "recipe versions: 7 to 255 PPA_E_VERSION, 0 to 2 PPA_E_DATA", name);
+      check(bad == 0, "recipe versions: above STREAM_VERSION PPA_E_VERSION, 0 to 2 PPA_E_DATA", name);
       /* damaged recipes and bytes: an error or a stream, no crash */
       memcpy(rv, rc, rn);
       for (size_t j = 1; j < rn; j++) {

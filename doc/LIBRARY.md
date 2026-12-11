@@ -140,8 +140,19 @@ stream, bit for bit.
   the right one). The bytes after it are not in the recipe: they are the
   caller's (a PDF's `/Length` may be too long).
 - **The hint:** the context tries the last stream's recipe first (zlib's
-  parameters, miniz, libdeflate), so a file whose streams are made alike
-  costs one encode a stream. A recipe does not depend on the context: any
+  parameters, miniz, libdeflate, zlib-ng), so a file whose streams are
+  made alike costs one encode a stream. Since 0.8.0 it also keeps the
+  parameters of the last corrections recipe (kind 3) of a stream whose
+  code lengths are neither zlib's nor libdeflate's (an encoder PPA does
+  not emulate, as a ZIP's PKZIP 2.04g), and tries them on the next such
+  stream: taken when their corrections are at most 16 bytes plus twice
+  the bytes per stream byte the search's had, else the search runs. The
+  code lengths keep it off a file's zlib streams, whose search finds a
+  recipe of a few bytes. Not at `PPA_DEFLATE_LEVEL_MAX`, which always
+  searches. A ZIP of 391 PKZIP 2.04g streams: 63.7 s to analyze before,
+  5.0 s with it, the recipes 440 bytes longer (11,557 to 11,997, of
+  587,221 deflated bytes); PDA's 742 PDF streams: 37,419 to 37,722 bytes
+  of recipes. A recipe does not depend on the context: any
   context, or none, rebuilds it. Which recipe is found, when several give
   the same stream, may.
 - **A recipe's bytes:** a version byte, the codec stream version that holds

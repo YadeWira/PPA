@@ -1220,6 +1220,40 @@ zlib-ng 2.0.7, 2.1.8, 2.2.5 and 2.3.3 built with and without SIMD
   of kind-3 corrections the corpus's PNGs cost, nearly all level 1).
 
 
+## Status (#33, 11/12/2026): the kind-3 hint, for a ZIP's PKZIP 2.04g
+
+- **The case** (pza's, a ZIP packer over `ppa_deflate_*`): PKZIP 2.04g's
+  streams are kind 3 (an encoder PPA does not emulate), and each cost the
+  whole search: kind 0, kind 1's flow (the most: 0.4 to 1.2 s on 7 to 28
+  KB), zlib-ng, then kind 3's parameter search (50 ms on a stream of 1 KB,
+  about 30 encodes). neopnt21.zip, 391 streams: 63.7 s to analyze.
+- **The hint** (`ppadeflctx`, the library's context; no format change: a
+  recipe is the same whichever context made it): the parameters of the
+  last kind-3 recipe the search found, on a stream whose first dynamic
+  block's code lengths are neither zlib's (zlib-ng's, miniz's) nor
+  libdeflate's, tried on the next such stream: one encode, taken when its
+  corrections are at most 16 bytes plus twice the bytes per stream byte
+  the search's had, and rebuilt to the same bytes. The rate is the last
+  search's, not the hint's (no drift). Not at LEVEL_MAX.
+- **Why the code lengths**: without them the hint took 506 of PDA's 742
+  PDF streams whose search finds kinds 0 to 2 (a kind-3 stream before
+  them), and the recipes went from 37 KB to 805 KB. A zlib-made stream
+  has zlib's code lengths (PDA: all of its kinds 0 to 2 but those of fixed
+  codes only, which have no dynamic block and keep the search).
+- **Measured** (test_lib --deflate, one context, before and after):
+
+  | set | streams | analysis | recipes |
+  |---|---|---|---|
+  | neopnt21.zip (PKZIP 2.04g) | 391 | 63.7 -> 5.0 s | 11,557 -> 11,997 B |
+  | NS.ZIP (PKZIP 2.04g) | 29 | 19.9 -> 5.8 s | 2,440 -> 2,590 B |
+  | PDA's PDF streams | 742 | 48.8 -> 54.5 s (noise: the same searches) | 37,419 -> 37,722 B |
+
+  All rebuilt the same, 0 failures.
+- **Not done**: emulating PKZIP 2.04g as a kind-2 encoder (exact: no
+  corrections, and no search once found). Kind 3's corrections on these
+  streams are 0.5 to 4 % of their bytes; worth it if PKZIP-era ZIPs turn
+  out common.
+
 ## Credits
 
 The idea of rebuilding a deflate stream from its bytes and a small

@@ -18,6 +18,9 @@ python3 "$PAS/collisions.py" "$PAS"
 V=$(sed -n "s/^  VERSION = '\(.*\)';/\1/p" "$PAS/ppasysinfo.pas")
 MV=$(echo "$V" | awk -F. '{print $2*10+$3}'); MM=$(echo "$V" | cut -d. -f1)
 grep -q "(${MM}u << 16) | ${MV}u;" "$PAS/lib/ppa7z.c" || { echo "FAIL: ppa7z.c's module version is not $V"; exit 1; }
+# libppa's test knows the newest codec stream version (what is above it: a newer PPA's)
+SV=$(sed -n "s/^  STREAM_VERSION = \([0-9]*\);/\1/p" "$PAS/ppacodec.pas")
+grep -q "^#define STREAM_VERSION $SV\$" "$PAS/lib/test_lib.c" || { echo "FAIL: test_lib.c's STREAM_VERSION is not $SV"; exit 1; }
 
 echo "== build"
 # the C part (CC: the platform's C compiler)
