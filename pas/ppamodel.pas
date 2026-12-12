@@ -143,6 +143,9 @@ type
   TModel = record
     tall: TCounterArray;                      { the tables' memory, with room to align }
     t: array[0..NCTX - 1] of PCounter;        { the tables, in tall }
+    { a table's buckets (2^bucketBits) and the match model's positions
+      (2^mbits): BandBits }
+    bucketBits, mbits: Integer;
     w: array[0..MIXER_SETS - 1, 0..NINP - 1] of Integer;
     filt: array[0..5, 1..7] of TAdaptiveBit;
     apm: array of Word;     { [16][256][33] }
@@ -216,10 +219,7 @@ procedure ppam_bytes(var a: TBytesArgs); cdecl; external name 'ppam_bytes';
 var
   PoolLock: TRTLCriticalSection;
   PoolHolds: Integer = 0;
-  PoolFree: array of TCounterArray;   { blocks given back, each of TALL_LEN }
-
-const
-  TALL_LEN = NCTX * (TABLE_MASK + 1) + TABLE_ALIGN div SizeOf(TCounter);
+  PoolFree: array of TCounterArray;   { blocks given back, of any size }
 
 procedure ModelPoolHold;
 begin
@@ -236,8 +236,11 @@ begin
   LeaveCriticalSection(PoolLock);
 end;
 
-{ the tables' block: one given back (zeroed here), or a new one (zeros) }
-procedure TakeTables(var m: TModel);
+{ the tables' block, of need counters at least: one given back, if it is
+  that large (else it is freed), or a new one (zeros). The tables are
+  zeroed in InitModel, not the whole block: a small image's tables in a
+  block a large one left touch only their own memory }
+procedure TakeTables(var m: TModel; need: SizeInt);
 var n: SizeInt;
 begin
   m.tall := nil;
@@ -249,15 +252,17 @@ begin
     SetLength(PoolFree, n - 1);
   end;
   LeaveCriticalSection(PoolLock);
-  if m.tall <> nil then FillChar(m.tall[0], TALL_LEN * SizeOf(TCounter), 0)
-  else SetLength(m.tall, TALL_LEN);
+  if Length(m.tall) < need then begin
+    m.tall := nil;
+    SetLength(m.tall, need);
+  end;
 end;
 
 { the block back to the pool, while it is held; else freed }
 procedure GiveTables(var m: TModel);
 begin
   EnterCriticalSection(PoolLock);
-  if (PoolHolds > 0) and (Length(m.tall) = TALL_LEN) then begin
+  if (PoolHolds > 0) and (m.tall <> nil) then begin
     SetLength(PoolFree, Length(PoolFree) + 1);
     PoolFree[High(PoolFree)] := m.tall;
   end;
@@ -265,22 +270,27 @@ begin
   m.tall := nil;
 end;
 
-procedure InitModel(var m: TModel);
-var i, j: Integer; a: PtrUInt;
+procedure InitModel(var m: TModel; bucketBits, mbits: Integer);
+var i, j: Integer; a, al: PtrUInt; tlen: SizeInt;
 begin
   { one block for every table, zeros (every counter at 1/2), the tables
-    aligned to 2 MiB: a bucket is then one cache line, and a system that
-    backs memory with large pages can back all of it }
-  TakeTables(m);
-  a := (TABLE_ALIGN - PtrUInt(@m.tall[0]) mod TABLE_ALIGN) mod TABLE_ALIGN;
+    aligned to 2 MiB when they fill it (a bucket is then one cache line, and
+    a system that backs memory with large pages can back all of it), else
+    to a cache line }
+  m.bucketBits := bucketBits; m.mbits := mbits;
+  tlen := SizeInt(1) shl (bucketBits + 4);
+  if NCTX * tlen * SizeOf(TCounter) >= TABLE_ALIGN then al := TABLE_ALIGN else al := 64;
+  TakeTables(m, NCTX * tlen + SizeInt(al div SizeOf(TCounter)));
+  a := (al - PtrUInt(@m.tall[0]) mod al) mod al;
   for i := 0 to NCTX - 1 do
-    m.t[i] := PCounter(PByte(@m.tall[0]) + a) + i * (TABLE_MASK + 1);
+    m.t[i] := PCounter(PByte(@m.tall[0]) + a) + i * tlen;
+  FillChar(m.t[0]^, NCTX * tlen * SizeOf(TCounter), 0);
   for i := 0 to MIXER_SETS - 1 do
     for j := 0 to NINP - 1 do
       if j < NIN then m.w[i, j] := (1 shl 16) div NCTX else m.w[i, j] := 0;
   for i := 0 to 5 do for j := 1 to 7 do m.filt[i, j].Init;
   m.mtab := nil;
-  SetLength(m.mtab, 1 shl MATCH_BITS);
+  SetLength(m.mtab, SizeInt(1) shl mbits);
   FillChar(m.mm, SizeOf(m.mm), 0);
   FillChar(m.e16c, SizeOf(m.e16c), 0);
   m.expect8 := False;
@@ -346,9 +356,30 @@ begin
 end;
 {$pop}
 
-function BucketOf(h: Cardinal): Cardinal; inline;
+function BucketOf(h: Cardinal; bits: Integer): Cardinal; inline;
 begin
-  Result := ((h shr (32 - BUCKET_BITS)) and ((1 shl BUCKET_BITS) - 1)) shl 4;
+  Result := ((h shr (32 - bits)) and ((Cardinal(1) shl bits) - 1)) shl 4;
+end;
+
+{ The tables of a band (stream version 7): its filtered bytes n (its lines,
+  each with its filter byte; an interlaced image's every pass), L the
+  smallest with 2^L >= n, a table 2^(L + 2) buckets (from 2^10 to 2^18,
+  BUCKET_BITS) and the match model 2^(L + 1) positions (2^10 to 2^20,
+  MATCH_BITS): as small as the band leaves them, at a loss of a few bytes
+  in tens of megabytes, for the memory a small image touches. Versions up
+  to 6: the largest always. }
+procedure BandBits(n: SizeInt; streamVer: Integer; out bucketBits, mbits: Integer);
+var L: Integer;
+begin
+  if streamVer < SLOW7_VERSION then begin bucketBits := BUCKET_BITS; mbits := MATCH_BITS; Exit; end;
+  L := 0;
+  while (L < 40) and ((SizeInt(1) shl L) < n) do Inc(L);
+  bucketBits := L + 2;
+  if bucketBits < 10 then bucketBits := 10;
+  if bucketBits > BUCKET_BITS then bucketBits := BUCKET_BITS;
+  mbits := L + 1;
+  if mbits < 10 then mbits := 10;
+  if mbits > MATCH_BITS then mbits := MATCH_BITS;
 end;
 
 { The Adam7 model's canvas: where the pixel being coded is, its nearest
@@ -706,10 +737,10 @@ begin
     mptr := m.mptr; mlen := m.mlen;
     if mlen > 0 then expected := px.data[mptr] else expected := 0;
     if mlen > 15 then mbucket := 15 else mbucket := mlen;
-    for i := 0 to NCTX - 1 do bkt[i] := BucketOf(BucketHash(base[i], 0));
+    for i := 0 to NCTX - 1 do bkt[i] := BucketOf(BucketHash(base[i], 0), m.bucketBits);
     for j := 7 downto 0 do begin
       if j = 3 then
-        for i := 0 to NCTX - 1 do bkt[i] := BucketOf(BucketHash(base[i], partial));
+        for i := 0 to NCTX - 1 do bkt[i] := BucketOf(BucketHash(base[i], partial), m.bucketBits);
       if j >= 4 then node := partial
       else node := (1 shl (3 - j)) or Integer(partial and ((1 shl (3 - j)) - 1));
       ws := (k and 15) * 8 + j;
@@ -788,7 +819,7 @@ begin
     if m.cv <> nil then m.cv[cs.me + k] := byteV;
     if (mlen > 0) and (px.data[mptr] = byteV) then begin Inc(mlen); Inc(mptr); end else mlen := 0;
     if bpos + 1 - bandStart >= MIN_MATCH_LEN then begin
-      h := MatchHash(px.data, bpos, MATCH_BITS);
+      h := MatchHash(px.data, bpos, m.mbits);
       if mlen = 0 then begin
         cand := m.mtab[h];
         if cand > 0 then begin
@@ -837,6 +868,7 @@ var
   pi_, y, rb, bpp, row, prior: SizeInt;
   prevFilter, f, node, bit, j, i: Integer;
   ra: TRowArgs;
+  nBand: SizeInt; bBits, mBits: Integer;
 
   function CodeBit(var c: TAdaptiveBit; bitIn, limit: Integer): Integer;
   begin
@@ -846,7 +878,18 @@ var
   end;
 
 begin
-  InitModel(m);
+  { the band's filtered bytes: its lines of a non-interlaced image (as the
+    loop below takes them), every line of an interlaced one }
+  nBand := 0;
+  if Length(px.passes) = 1 then begin
+    y := px.passes[0].height - firstRow;
+    if rows < y then y := rows;
+    if y > 0 then nBand := y * (px.passes[0].rowBytes + 1);
+  end else
+    for pi_ := 0 to High(px.passes) do
+      nBand := nBand + px.passes[pi_].height * (px.passes[pi_].rowBytes + 1);
+  BandBits(nBand, streamVer, bBits, mBits);
+  InitModel(m, bBits, mBits);
   try
   bpp := px.bpp;
   prevFilter := 5;
@@ -857,12 +900,12 @@ begin
   ra.recip := @RECIPROCAL[0];
   ra.stretchTab := @STRETCH_TAB[0];
   ra.squashTab := @SQUASH_TAB[0];
-  ra.bucketBits := BUCKET_BITS; ra.limit := COUNTER_LIMIT; ra.wMax := W_MAX;
+  ra.bucketBits := m.bucketBits; ra.limit := COUNTER_LIMIT; ra.wMax := W_MAX;
   ra.rate := LEARNING_RATE; ra.stretchMax := STRETCH_MAX;
   ra.encoding := Ord(enc <> nil);
   ra.apm := @m.apm[0];
   if Length(px.data) > 0 then ra.data := @px.data[0] else ra.data := nil;
-  ra.mtab := @m.mtab[0]; ra.mbits := MATCH_BITS;
+  ra.mtab := @m.mtab[0]; ra.mbits := m.mbits;
   ra.mptr := @m.mptr; ra.mlen := @m.mlen; ra.mm := @m.mm[0];
   if px.info.depth <> 16 then m.sample16 := 0
   else if streamVer >= SLOW7_VERSION then m.sample16 := 2

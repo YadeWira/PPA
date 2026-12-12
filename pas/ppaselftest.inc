@@ -3891,20 +3891,20 @@ const
   SELFTEST_EXTS: array[0..SELFTEST_COUNT - 1] of string = ('png', 'png', 'png', 'png', 'png', 'png', 'png', 'png', 'mng', 'jng', 'jng', 'png');
   { ppacodec.TestModel for each: -1 the model ppa picks }
   SELFTEST_MODELS: array[0..SELFTEST_COUNT - 1] of Integer = (-1, 4, 3, 4, -1, -1, 3, -1, -1, -1, -1, 5);
-  SELFTEST_PPA_SIZES: array[0..SELFTEST_COUNT - 1] of Integer = (6992, 9697, 5432, 1967, 482, 5740, 5633, 20740, 17011, 1098, 738, 5354);
+  SELFTEST_PPA_SIZES: array[0..SELFTEST_COUNT - 1] of Integer = (6992, 9697, 5432, 1967, 482, 5746, 5633, 20740, 17032, 1098, 738, 5370);
   SELFTEST_PPA_HASHES: array[0..SELFTEST_COUNT - 1] of string = (
     'ffe413067242169b9f5fb034f8583d21',
     '14759fc59f6196b154302362351b77f4',
     'e044ca5fd0ccdfb1ef162411ff77b3fa',
     'bfcefcfcbb653b0931715a0e4655d52f',
-    '445b9542d8fc1e04c98036d8d946be0c',
-    'c24eba5977cf077ea3c2047073c9c90b',
+    '1c096a0f0fce8b2cfc74b4b7d2042f21',
+    'b9bc4d85baa4521c6163eb73c16f443f',
     'c04f4592fbf86b47f874fe0383ca19b0',
     'be3aff69853a882a8c8cf2a49159cf71',
-    '9d0c91a59e56175515e390e4eb992a84',
+    '5ed65175f7555e7882e55002c33b742b',
     'af6e560a7cf17a2ae3502b1b9a0007a7',
-    '505b40894b4e6d59d4001b78f75647d2',
-    '1bcdcf23cc8659ec623b1a87541684f4');
+    'b79670ca50045d7ebbb319b2d1c3c22c',
+    '7f0fe00160afa41f58025e6b7768731b');
 
 procedure SelftestSample(k: Integer; out data: TBytes);
 begin

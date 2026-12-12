@@ -431,8 +431,9 @@ WW, or for 16-bit samples the 16-bit average; each 16-bit one shr 4 on the
 high byte and relative to the high byte on the low byte; the whole pixel
 above with this pixel's bytes so far), a match
 model, a bias; two weight sets (channel and bit; activity and bit)
-averaged; an APM; the counters by nibble in tables of 2^22. The C loop and
-the Pascal reference give the same streams.
+averaged; an APM; the counters by nibble in tables of 2^22 (version 7:
+as small as the band leaves them, below). The C loop and the Pascal
+reference give the same streams.
 
 ## Layer 5, the fast model (01/11/2026)
 
@@ -828,6 +829,46 @@ A gradient alone gave -0.8%; W corrected, or 2N - NN, as the second, less.
 The Adam7 model's canvas keeps its contexts for 8 bits. Every file with an
 image of the slow model is a version 7 stream from 0.8.0 (0.7.x does not
 read it; it reads every file 0.7.x wrote, as before).
+
+## Speed and memory before the freeze (12/12/2026)
+
+Measured first (`ppa a`/`x -th 1`, one process a file, the three sets):
+the slow model is 68% of `ppa a -2` on the corpus (its trial, which
+decides where it goes, and the coding), the fast one 13%, rebuilding the
+deflate streams most of the rest; extracting at `-2`, the models 80%.
+With 8 threads the corpus peaks at 1.0 GB (`-1`) to 1.5 GB (`-2`): a
+band of the slow model takes its 128 MB of tables, whatever its size.
+
+**The tables by the band** (stream version 7, `BandBits` in
+`ppamodel.pas`): a band's filtered bytes n (its lines with their filter
+bytes; an interlaced image's every pass), L the smallest with 2^L >= n; a
+context's table 2^(L + 2) buckets of 16 counters (from 2^10 to 2^18, as
+before) and the match model 2^(L + 1) positions (2^10 to 2^20). The
+hashes keep their bits; fewer of them index. The 244 images of the corpus
+and the photos (311 MB unfiltered), the model alone: 39,630,016 ->
+39,630,150 bytes (+0.0003%); the 40 smallest files of the corpus coded
+and decoded 11.4 s -> 7.1 s (a band zeroes and touches only its own
+tables, which fit the cache), `ppa a -3` on them 7.5 s -> 6.4 s and `ppa
+x` 3.45 s -> 3.0 s; one small image's `ppa a -3` peaks at 48 MB, not 150.
+A large image's bands are as before (2 MiB of bytes: 2^18 buckets), and
+so are the corpus's times and the 8 threads' peak, which its large images
+set. Versions up to 6 keep 2^18 and 2^20 for every band. The pool keeps
+blocks of any size: a band takes the one given back last when it is large
+enough, else that one is freed and a new one of its size taken.
+
+Measured and left as they are (the model alone, the same 244 images; the
+times of runs side by side, within about 5%):
+
+| change | size | time |
+|---|---|---|
+| tables at most 2^17 buckets (64 MB a band) | +0.26% | -3% |
+| at most 2^16 (32 MB) | +0.61% | -4% |
+| one weight set (not two averaged) | +1.17% | -7% |
+| no APM | +0.10% | -3% |
+| one of the 8 contexts left out | +0.32% to +2.54% | -1% to -8% |
+
+Each part pays for what it costs; the time is the model's own (about 860
+instructions a bit, the counters' and the mixer's), not memory's.
 
 ## Speed, first pass (31/10/2026)
 
