@@ -1185,6 +1185,18 @@ zopfli" above), in codec stream version 5.
   (1,255 analyses), 8 damaged copies of the smaller sets (9,162), and the
   Pascal path (`PPA_NOC=1`, 747): 0 differ. The suite's hashes unchanged.
 
+## Status (12/12/2026): kind 3's search, a run past the window
+
+The 24-hour fuzz before the freeze found a stream of 571 bytes whose
+analysis never ended (`pas/tests/fuzz/README.md`): M10c's walk over runs
+of one byte, in the C search only, followed a run that began more than a
+window back to its start's 4-byte link, a slot a newer position had
+taken, and went round. The Pascal reference (zlib's walk) never did. The
+walk now stops where the run starts at the limit or before it, and ends
+should a step ever not go back (where it did, it either went round for
+ever or found nothing more: a recipe it gave is the same). The same
+recipe as the Pascal, in 0.38 s; a golden vector keeps it.
+
 ## Status (M7, 10/12/2026): kind 2, zlib-ng exact (codec stream version 7)
 
 Kind 2's encoder 4 ("Kind 2's zlib-ng" above): zlib-ng's own deflate with

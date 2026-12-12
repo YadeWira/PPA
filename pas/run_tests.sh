@@ -74,8 +74,8 @@ same_recipes "$OUT/pf_c.txt" "$OUT/pf_pas.txt"
 # the golden vectors (tests/recipes, tools/preflate/mkgolden.py): each
 # committed recipe gives its stream back, C and Pascal (.github/test.sh: on
 # every platform, 32 and 64 bits)
-"$OUT/test_preflate" "$PPA/tests/recipes" 97 -golden | tail -1
-PPA_NOC=1 "$OUT/test_preflate" "$PPA/tests/recipes" 97 -golden | tail -1
+"$OUT/test_preflate" "$PPA/tests/recipes" 98 -golden | tail -1
+PPA_NOC=1 "$OUT/test_preflate" "$PPA/tests/recipes" 98 -golden | tail -1
 # codec stream versions 3 to 7 (tests/png3: images other encoders wrote),
 # with maxVersion 6 (by default a file with an image of the slow model is
 # version 7): 2 of the 7 files are written in version 3, 1 (oxipng's:

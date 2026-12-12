@@ -166,9 +166,20 @@ sz pc_search(pcstate_t *s, sz q, sz prevLen, sz *dist) {
       sz rq = run_from(pl, q, maxLen);
       (void)start;
       if (rq < 4 || rq >= maxLen) rq = 0;
-      while (c4 >= cur) c4 = s->link4[c4 & PREV_MASK];
-      while (c4 > limit) {
+      while (c4 >= cur) {
+        sz nx = s->link4[c4 & PREV_MASK];
+        if (nx >= c4) { c4 = -1; break; }   /* not back: as below */
+        c4 = nx;
+      }
+      /* Every step goes back: a link is to an earlier position, a run's
+         start is at or before the position. A step that does not (a table
+         read past the window: a slot a newer position has taken) ends the
+         walk, which could otherwise go round for ever (the fuzzer, 12/12/2026);
+         where zlib's walk is the reference's, none is ever taken. */
+      sz last = c4 + 1;
+      while (c4 > limit && c4 < last) {
         uint32_t v; __builtin_memcpy(&v, pl + c4, 4);
+        last = c4;
         if (v == key) {
           if (startOrd - s->ord[c4 & PREV_MASK] >= budget) break;
           if (rq && bestLen >= rq) {
@@ -176,8 +187,12 @@ sz pc_search(pcstate_t *s, sz q, sz prevLen, sz *dist) {
             if (rc != rq) {
               rs = s->runs[c4 & PREV_MASK];
               /* shorter: the run's position whose run is q's, if the
-                 run reaches it; else (or longer) below the run */
+                 run reaches it; else (or longer) below the run, unless
+                 the run starts at the limit or before it: then so does
+                 every candidate left (and its link may be a slot a newer
+                 position has taken) */
               if (rc < rq && c4 - (rq - rc) >= rs) c4 -= rq - rc;
+              else if (rs <= limit) break;
               else c4 = s->link4[rs & PREV_MASK];
               continue;
             }

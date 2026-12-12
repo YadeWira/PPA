@@ -89,6 +89,18 @@ the release build checked the sum right after and refused the file, the
 checked build stopped at the cast. Now the gap is checked first. The two
 `slow-unit`s of `lib_deflate_chk` (7 and 37 KB, 0.9 and 1.9 s in the
 release build) are kind 3's search again, each rebuilt right.
+The 24-hour campaigns before the freeze (11-12/12/2026): `lib_deflate_chk`,
+an hour in, a timeout. A 571-byte stream (101,946 bytes of 14 values)
+never finished its analysis: kind 3's search (`pc_search`, M10c's walk
+over runs of one byte) went round for ever at one position. A run that
+began more than a window back (65 KB) sent the walk to the run's start's
+4-byte link, a slot a newer position had taken, so forward again. The
+reference (`SearchPas`, zlib's own walk) stops at the limit; the walk now
+stops there too (nothing below a run that starts at the limit is a
+candidate), and ends if a step does not go back. 0.38 s, the same recipe
+as the Pascal; `tests/recipes/fuzz-k3-runwindow` keeps it (the build
+before never finishes it). The rebuild runs the same search, so a .ppa
+could have stopped `ppa x` too.
 The hook printed it as `EControlC` (FreePascal 3.2.2's class under
 `fuzz_decode_chk` and the library alike), not `ERangeError`; the run-time
 error's own number tells which: `gdb -batch -ex 'break
