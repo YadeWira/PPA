@@ -155,6 +155,21 @@ type
   PPA_TEST_BAND_BYTES would even make streams others cannot read. }
 procedure ResetTestSettings;
 
+type
+  { DecodeWork's answer: per mode, the work in its stream (an image's
+    filtered bytes, a JNG JPEG's PJA stream, a stream kept as bytes) and
+    its longest band, the part one thread decodes alone }
+  TDecodeWork = record
+    fullLen: Int64;  { in: the whole stream's length (head may be its start) }
+    work, band: array[MODE_BYTES..MODE_ADAM] of Int64;
+  end;
+
+{ For the ppa command's ordering of x and t: from the start of a stream
+  (its substream table and structure: head need not hold the bands), the
+  work it holds, nothing decoded but the structure. False if head does not
+  hold the structure or it is damaged. }
+function DecodeWork(const head: TBytes; maxOut: Int64; var w: TDecodeWork): Boolean;
+
 { Decompress, and why it failed }
 function DecompressEx(const stream: TBytes; maxOut: Int64; out data: TBytes; out why: string;
   out failure: TDecodeFailure; threads: Integer = 1): Boolean;
@@ -833,7 +848,8 @@ begin
 end;
 
 function DecompressRaw(const stream: TBytes; maxOut: Int64; out data: TBytes; out why: string;
-  threads: Integer; stages: Boolean; known: PKnownStreams; out future: Boolean): Boolean; forward;
+  threads: Integer; stages: Boolean; known: PKnownStreams; out future: Boolean;
+  est: Pointer = nil): Boolean; forward;
 function DecompressSafe(const stream: TBytes; maxOut: Int64; out data: TBytes; out why: string;
   threads: Integer; stages: Boolean; known: PKnownStreams; out failure: TDecodeFailure): Boolean; forward;
 
@@ -907,8 +923,9 @@ begin
 end;
 
 function DecompressRaw(const stream: TBytes; maxOut: Int64; out data: TBytes; out why: string;
-  threads: Integer; stages: Boolean; known: PKnownStreams; out future: Boolean): Boolean;
+  threads: Integer; stages: Boolean; known: PKnownStreams; out future: Boolean; est: Pointer): Boolean;
 var
+  ew: ^TDecodeWork; fullLen, nb, rows, bandLen, nBands: Int64;
   dec: TArithDecoder; bm, rm: TByteModel;
   metaLen: Cardinal; meta: TBytes; r: TReader;
   p: TPng; nChunks, nStreams, total, len: Int64; i, s: SizeInt;
@@ -987,16 +1004,21 @@ begin
   { the substreams' count and lengths: they must fit in the stream }
   r := Default(TReader);
   r.b := stream; r.pos := 1; r.ok := True;
-  nSubs := r.GetVar(Length(stream));
+  { DecodeWork: the stream's start only, its length given }
+  ew := est;
+  fullLen := Length(stream);
+  if ew <> nil then fullLen := ew^.fullLen;
+  nSubs := r.GetVar(fullLen);
   if not r.ok or (nSubs < 1) then Exit(Bad('bad substream table'));
   subLen := nil; SetLength(subLen, nSubs);
   total := 0;
   for i := 0 to nSubs - 1 do begin
-    subLen[i] := r.GetVar(Length(stream));
+    subLen[i] := r.GetVar(fullLen);
     Inc(total, subLen[i]);
-    if not r.ok or (total > Length(stream)) then Exit(Bad('bad substream table'));
+    if not r.ok or (total > fullLen) then Exit(Bad('bad substream table'));
   end;
-  if r.pos + total <> Length(stream) then Exit(Bad('bad substream table'));
+  if r.pos + total <> fullLen then Exit(Bad('bad substream table'));
+  if r.pos + subLen[0] > Length(stream) then Exit(Bad('the structure is not all here'));
   subPos := nil; SetLength(subPos, nSubs);
   subPos[0] := r.pos;
   for i := 1 to nSubs - 1 do subPos[i] := subPos[i - 1] + subLen[i - 1];
@@ -1096,6 +1118,37 @@ begin
     end;
   end;
   if r.pos <> Length(meta) then Exit(Bad('bad structure'));
+
+  if ew <> nil then begin
+    { DecodeWork: each image's filtered bytes and bands as AddBands cuts
+      them (BandRows), the JPEGs' substreams after the bands' }
+    nJobs := 0; nJpeg := 0;
+    for s := 0 to nStreams - 1 do
+      if modes[s] in IMAGE_MODES then begin
+        if not StreamImage(p, s, info) or not LayoutSize(info, imgSize) then Exit(Bad('bad image header'));
+        nBands := 1; bandLen := imgSize;
+        if info.interlace = 0 then begin
+          nb := imgSize div BandBytes;
+          if nb > MAX_BANDS then nb := MAX_BANDS;
+          if nb < 1 then nb := 1;
+          rows := (Int64(info.height) + nb - 1) div nb;
+          nBands := (Int64(info.height) + rows - 1) div rows;
+          bandLen := rows * (imgSize div info.height);
+        end;
+        Inc(nJobs, nBands);
+        Inc(ew^.work[modes[s]], imgSize);
+        if bandLen > ew^.band[modes[s]] then ew^.band[modes[s]] := bandLen;
+      end else if modes[s] = MODE_BYTES then begin
+        Inc(ew^.work[MODE_BYTES], streamLen[s]);
+        Inc(ew^.band[MODE_BYTES], streamLen[s]);
+      end else if modes[s] = MODE_JPEG then Inc(nJpeg);
+    if nJobs + nJpeg <> nSubs - 1 then Exit(Bad('substreams for another number of bands'));
+    for i := 1 + nJobs to nSubs - 1 do begin
+      Inc(ew^.work[MODE_JPEG], subLen[i]);
+      if subLen[i] > ew^.band[MODE_JPEG] then ew^.band[MODE_JPEG] := subLen[i];
+    end;
+    Exit(True);
+  end;
 
   { the streams kept as bytes, from substream 0; each image's layout }
   rm.Init;
@@ -1233,6 +1286,17 @@ begin
   end;
   finally
     ModelPoolRelease;
+  end;
+end;
+
+function DecodeWork(const head: TBytes; maxOut: Int64; var w: TDecodeWork): Boolean;
+var data: TBytes; why: string; future: Boolean; m: Integer;
+begin
+  for m := MODE_BYTES to MODE_ADAM do begin w.work[m] := 0; w.band[m] := 0; end;
+  try
+    Result := DecompressRaw(head, maxOut, data, why, 1, False, nil, future, @w);
+  except
+    Result := False;
   end;
 end;
 

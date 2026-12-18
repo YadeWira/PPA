@@ -1142,52 +1142,59 @@ end;
   of the file only (the header, the descriptor, the substream table); -1
   when they do not hold it (stored, damaged, not a .ppa, a table past
   them), and the file then goes by its size. Only the order changes. }
-function LongestPart(const name: string): Int64;
-const HEAD = 64 * 1024;
-var f: THandle; b: array of Byte; n, pos: SizeInt; nSubs, i, len: Int64;
-
-  function GetVar(out v: Int64): Boolean;
-  var x: Byte; shift: Integer;
-  begin
-    v := 0; shift := 0;
-    repeat
-      if (pos >= n) or (shift > 56) then Exit(False);
-      x := b[pos]; Inc(pos);
-      v := v or (Int64(x and 127) shl shift);
-      Inc(shift, 7);
-    until x < 128;
-    Result := v >= 0;
-  end;
-
+{ How long a .ppa takes to decode on threads threads, in about
+  nanoseconds of one of today's cores, from its start alone (ppacodec's
+  DecodeWork): the work in each of its models, at what each takes per byte
+  (fitted on 224 files of the corpus at -1, -3 and -5, 18/12/2026: they
+  follow it at r = 0.997). A file of many bands is its work over the
+  threads; one band, or the bytes the structure keeps, take one thread,
+  however many there are. -1 if it is not a .ppa of the codec's (stored
+  files and others go by their size). }
+function DecodeCost(const name: string; threads: Integer): Int64;
+const
+  HEAD_BYTES = 64 * 1024;
+  { per byte: a stream kept as bytes, the slow model, a JNG's JPEG (its
+    PJA stream), the fast model, the static model, the Adam7 model }
+  NS_PER_BYTE: array[MODE_BYTES..MODE_ADAM] of Int64 = (800, 1050, 2750, 200, 90, 1400);
+var f: THandle; b: TBytes; n, pos, i: SizeInt; full, orig, path, total: Int64; w: TDecodeWork; m: Integer;
 begin
   Result := -1;
   f := FileOpen(name, fmOpenRead or fmShareDenyNone);
   if f = THandle(-1) then Exit;
+  full := FileSeek(f, Int64(0), fsFromEnd);
+  FileSeek(f, 0, fsFromBeginning);
   b := nil;
-  SetLength(b, HEAD);
-  n := FileRead(f, b[0], HEAD);
+  SetLength(b, HEAD_BYTES);
+  n := FileRead(f, b[0], HEAD_BYTES);
   FileClose(f);
   { "PPA\x01", version 1, not stored; the descriptor: 29 bytes and the
-    extension (FORMAT.md) }
+    extension (FORMAT.md), then the codec stream }
   if (n < 38) or (b[0] <> Ord('P')) or (b[1] <> Ord('P')) or (b[2] <> Ord('A')) or (b[3] <> 1) or
      (b[4] <> 1) or (b[5] and 1 <> 0) then Exit;
+  orig := 0;
+  for i := 7 downto 0 do orig := (orig shl 8) or b[8 + i];
   pos := 8 + 8 + 16;
   pos := pos + 1 + b[pos] + 4;
-  { the codec stream: its version, the substreams' count and lengths }
-  Inc(pos);
-  if not GetVar(nSubs) or (nSubs < 1) then Exit;
-  Result := 0;
-  for i := 1 to nSubs do begin
-    if not GetVar(len) then Exit(-1);
-    if len > Result then Result := len;
+  if (pos >= n) or (orig <= 0) or (full <= pos) then Exit;
+  w := Default(TDecodeWork);
+  w.fullLen := full - pos;
+  if not DecodeWork(Copy(b, pos, n - pos), orig, w) then Exit;
+  path := 0; total := 0;
+  for m := MODE_BYTES + 1 to MODE_ADAM do begin
+    if NS_PER_BYTE[m] * w.band[m] > path then path := NS_PER_BYTE[m] * w.band[m];
+    Inc(total, NS_PER_BYTE[m] * w.work[m]);
   end;
+  if threads < 1 then threads := 1;
+  if total div threads > path then path := total div threads;
+  Result := NS_PER_BYTE[MODE_BYTES] * w.work[MODE_BYTES] + path;
 end;
 
 { With several workers the files that take longest go first, so that no
   big file is left for the end while the other threads wait: by the size
-  of the input, and a .ppa (x, t) by its longest part (LongestPart: a one-
-  band image of the slow model takes longer than a larger file of many
-  small bands, which take more threads as others end), then by its size. A
+  of the input, and a .ppa (x, t) by how long it takes to decode
+  (DecodeCost: an image of the slow model takes ten times a smaller file's
+  of the static one, and a file of many bands takes more threads as others
+  end), then by its size. A
   file that cannot be read counts as 0 and goes last. The lines still come
   out in the order of the inputs (nextPrint), and with one worker nothing
   changes. }
@@ -1211,7 +1218,7 @@ begin
     if size[i] < 0 then size[i] := 0;
     key[i] := size[i];
     if (workers > 1) and (command in [cmExtract, cmTest]) then begin
-      key[i] := LongestPart(jobs[i].name);
+      key[i] := DecodeCost(jobs[i].name, workers);
       if key[i] < 0 then key[i] := size[i];
     end;
     jobs[i].size := size[i];
