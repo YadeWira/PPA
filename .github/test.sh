@@ -155,7 +155,7 @@ else
   for f in "$OUT"/7in/*; do
     cmp -s "$f" "$OUT/7x/$(basename "$f")" || { echo "FAIL: 7-Zip: $(basename "$f") does not come back"; exit 1; }
   done
-  # the level: -mx9 (PPA's 3, the slow model for every image) and -mx1
+  # the level: -mx9 (PPA's 5, the slow model for every image) and -mx1
   # (PPA's 1) come back; with Copy after PPA, -mx9 differs from -mx5
   for x in 1 5 9; do
     rm -rf "$OUT/7x$x"; mkdir -p "$OUT/7x$x"

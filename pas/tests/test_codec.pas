@@ -23,8 +23,8 @@ var
   taken, failures, inBytes, outBytes, notTaken, images, raws: Int64; th, level: Integer;
   t0: TDateTime;
 begin
-  { PPA_TEST_MAX=1: every image with the slow model (ppa --max, -3);
-    PPA_TEST_LEVEL=1, 2 or 3: that level }
+  { PPA_TEST_MAX=1: every image with the slow model (ppa --max, -5);
+    PPA_TEST_LEVEL=1 to 5: that level }
   level := StrToIntDef(GetEnvironmentVariable('PPA_TEST_LEVEL'), LEVEL_DEFAULT);
   if GetEnvironmentVariable('PPA_TEST_MAX') = '1' then level := LEVEL_MAX;
   th := StrToIntDef(GetEnvironmentVariable('PPA_TEST_THREADS'), 1);

@@ -71,15 +71,20 @@ const char *PPA_CALL ppa_version(void);
    the original's). */
 int PPA_CALL ppa_compress(const void *in, size_t in_size, void **out, size_t *out_size, int threads);
 
-/* The levels (the command's -1, -2, -3): how each image's model is chosen.
+/* The levels (the command's -1 to -5): how each image's model is chosen.
    None is written in the .ppa or the filter's stream: every release since
-   0.2.0 reads a file of any level. PPA_LEVEL_FAST never takes the slow
+   0.2.0 reads a file of any level. PPA_LEVEL_FASTEST never takes the slow
    model for an image the fast or the static one takes (about ten times as
-   quick to extract it, a little larger on drawings); PPA_LEVEL_DEFAULT, as
-   ppa_compress and ppa_filter_encode; PPA_LEVEL_MAX, the slow model for
-   every image (smaller, ten to forty times slower to extract). Since
-   0.4.0. */
-enum { PPA_LEVEL_FAST = 1, PPA_LEVEL_DEFAULT = 2, PPA_LEVEL_MAX = 3 };
+   quick to extract it, a little larger on drawings); PPA_LEVEL_FAST, the
+   same on a smaller sample (the fast model more often); PPA_LEVEL_DEFAULT,
+   as ppa_compress and ppa_filter_encode;
+   PPA_LEVEL_HIGH, the slow model where it gains less too;
+   PPA_LEVEL_MAX, the slow model for every image (smaller, ten to forty
+   times slower to extract). Since 0.4.0, five since 0.8.0 (0.4.0 to 0.7.x:
+   1 fast, 2 default, 3 max: 1 is the same level, and a program built with
+   that header gets a quicker level than it asked for, never a wrong
+   file). */
+enum { PPA_LEVEL_FASTEST = 1, PPA_LEVEL_FAST = 2, PPA_LEVEL_DEFAULT = 3, PPA_LEVEL_HIGH = 4, PPA_LEVEL_MAX = 5 };
 
 /* ppa_compress at a level; another level: PPA_E_ARG */
 int PPA_CALL ppa_compress_level(const void *in, size_t in_size, void **out, size_t *out_size, int threads,
@@ -145,12 +150,13 @@ enum {
   PPA_DEFLATE_RAW = 1,         /* bare deflate (RFC 1951) */
   PPA_DEFLATE_ZLIB = 2,        /* zlib (RFC 1950): the 2-byte header, the data, the Adler-32 */
   PPA_DEFLATE_AUTO = 3,        /* zlib when the first 2 bytes are a zlib header, bare otherwise */
-  /* the level, or'ed in (none: PPA_LEVEL_DEFAULT): how hard the search
-     tries zopfli's encoder, the slow one (fast: never; default: streams of
-     up to 64 KiB; max: every stream) */
-  PPA_DEFLATE_LEVEL_FAST = PPA_LEVEL_FAST << 4,
-  PPA_DEFLATE_LEVEL_DEFAULT = PPA_LEVEL_DEFAULT << 4,
-  PPA_DEFLATE_LEVEL_MAX = PPA_LEVEL_MAX << 4
+  /* the level, or'ed in (none: the default): how hard the search tries
+     zopfli's encoder, the slow one (fast: never; default: streams of up to
+     64 KiB; max: every stream). Three levels, the same values as before
+     0.8.0's five image levels */
+  PPA_DEFLATE_LEVEL_FAST = 1 << 4,
+  PPA_DEFLATE_LEVEL_DEFAULT = 2 << 4,
+  PPA_DEFLATE_LEVEL_MAX = 3 << 4
 };
 typedef struct ppa_deflate_ctx ppa_deflate_ctx;
 

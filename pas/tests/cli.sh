@@ -46,16 +46,16 @@ esac
 rm -f "$W/in/gray8.ppa"
 "$PPA" a -q -n "$W/in/gray8.png" || fail "-n"
 [ ! -e "$W/in/gray8.ppa" ] || fail "-n wrote a file"
-# the levels: -1 and -3 (--fast, --max) give files that come back
+# the levels: -1 to -5 (--fast is -1, --max -5) give files that come back
 mkdir -p "$W/lv"
-for lv in -1 --fast -2 -3 --max; do
+for lv in -1 --fast -2 -3 -4 -5 --max; do
   "$PPA" a -q -f -o "$W/lv/rgb8$lv.ppa" "$W/in/rgb8.png" $lv || fail "a $lv"
   "$PPA" x -q -f -o "$W/lv/rgb8$lv.png" "$W/lv/rgb8$lv.ppa" || fail "x of a $lv"
   cmp -s "$W/in/rgb8.png" "$W/lv/rgb8$lv.png" || fail "a $lv: not the same bytes back"
 done
 cmp -s "$W/lv/rgb8-1.ppa" "$W/lv/rgb8--fast.ppa" || fail "-1 and --fast differ"
-cmp -s "$W/lv/rgb8-3.ppa" "$W/lv/rgb8--max.ppa" || fail "-3 and --max differ"
-cmp -s "$W/lv/rgb8-2.ppa" "$W/in/rgb8.ppa" || fail "-2 is not the default"
+cmp -s "$W/lv/rgb8-5.ppa" "$W/lv/rgb8--max.ppa" || fail "-5 and --max differ"
+cmp -s "$W/lv/rgb8-3.ppa" "$W/in/rgb8.ppa" || fail "-3 is not the default"
 # list
 "$PPA" list "$W/in/rgb8.ppa" | grep -q "blake3-128" || fail "list"
 # a damaged .ppa: refused, nothing written

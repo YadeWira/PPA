@@ -35,8 +35,9 @@ const
   DC_MEMORY = 3;
   DC_ARG = 6;
   DC_VERSION = 7;
-  { the flags: the framing (bits 0-1), the level (bits 4-5, LEVEL_*; 0:
-    LEVEL_DEFAULT) }
+  { the flags: the framing (bits 0-1), the level (bits 4-5: 1 LEVEL_FAST,
+    2 or 0 LEVEL_DEFAULT, 3 LEVEL_MAX; ppa.h's PPA_DEFLATE_LEVEL_*, three
+    levels as before the five of 0.8.0) }
   DEFL_RAW = 1;
   DEFL_ZLIB = 2;
   DEFL_AUTO = 3;
@@ -144,8 +145,11 @@ begin
     DEFL_AUTO: framing := dfAuto;
   else Exit(DC_ARG);
   end;
-  level := (flags shr DEFL_LEVEL_SHIFT) and 3;
-  if level = 0 then level := LEVEL_DEFAULT;
+  case (flags shr DEFL_LEVEL_SHIFT) and 3 of
+    1: level := LEVEL_FAST;
+    3: level := LEVEL_MAX;
+  else level := LEVEL_DEFAULT;
+  end;
   if n = 0 then Exit(DC_DATA);
   { a preset dictionary: the stream needs bytes it does not hold }
   if (framing <> dfRaw) and IsFdictHeader(src, n) then Exit(DC_NOT_TAKEN);

@@ -241,13 +241,16 @@ begin
   Writeln('  -f, --force          replace an existing output (only with something that verified)');
   Writeln('  -th N, --threads=N   threads (default: the processors, up to 8): several');
   Writeln('                       files at once, and spare ones to a large file''s images');
-  Writeln('  -1, --fast           a: the level: no image with the slow model where the fast');
-  Writeln('                       or static one takes it: extracts quicker, a little larger');
-  Writeln('  -2                   a: the default: the slow model too where it gains much');
+  Writeln('  -1 to -5             a: the level (info and bench take one too; x needs none)');
+  Writeln('    -1, --fast         the quickest: the static or the fast model, as a sample');
+  Writeln('                       shows; no slow model where they take the image');
+  Writeln('    -2                 the same on a smaller sample: the fast model more often,');
+  Writeln('                       a little smaller and slower');
+  Writeln('    -3                 the default: the slow model too where it gains much');
   Writeln('                       (drawings)');
-  Writeln('  -3, --max            a: the slow model for every image: smaller still (a tenth on');
-  Writeln('                       photographs, more on drawings), ten to forty times slower to');
-  Writeln('                       extract; x needs no level (info and bench take one too)');
+  Writeln('    -4                 the slow model where it gains less too');
+  Writeln('    -5, --max          the slow model for every image: the smallest, ten to forty');
+  Writeln('                       times slower to extract');
   Writeln('  --no-verify          a: do not decompress the stream to check it before writing:');
   Writeln('                       faster, but a codec bug would only show when extracting');
   Writeln('                       (the hash catches it then)');
@@ -385,9 +388,11 @@ begin
     else if (a = '-n') or (a = '--dry-run') then dryRun := True
     else if (a = '-q') or (a = '--quiet') then quiet := True
     else if a = '--keep-corrupt' then keepCorrupt := True
-    else if (a = '-1') or (a = '--fast') then TakeLevel(LEVEL_FAST)
-    else if a = '-2' then TakeLevel(LEVEL_DEFAULT)
-    else if (a = '-3') or (a = '--max') then TakeLevel(LEVEL_MAX)
+    else if (a = '-1') or (a = '--fast') then TakeLevel(LEVEL_FASTEST)
+    else if a = '-2' then TakeLevel(LEVEL_FAST)
+    else if a = '-3' then TakeLevel(LEVEL_DEFAULT)
+    else if a = '-4' then TakeLevel(LEVEL_HIGH)
+    else if (a = '-5') or (a = '--max') then TakeLevel(LEVEL_MAX)
     else if a = '--no-verify' then noVerify := True
     else if a = '--clean-temps' then cleanTemps := True
     else if a = '--no-sync' then SyncToDisk := False

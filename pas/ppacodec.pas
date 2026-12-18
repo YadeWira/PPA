@@ -56,23 +56,30 @@ const
   OLDEST_WRITTEN_VERSION = 2;
 
 const
-  { Compress's levels (ppa -1, -2, -3): how the model of each image is
+  { Compress's levels (ppa -1 to -5, since 0.8.0; Wira's, 17/12/2026: five,
+    each against one of packPNG's modes): how the model of each image is
     chosen. None is written in the stream (each image's model is), so any
-    PPA reads a file of any level. LEVEL_FAST: an image ppafast takes
-    (8-bit samples, not a palette) goes with the static or the fast model,
-    never the slow one, so it extracts about ten times as quick as with
-    the slow one; LEVEL_DEFAULT: also the slow one where a sample of the
-    image shows it gains much (drawings); LEVEL_MAX: every image with the
+    PPA reads a file of any level. Of an image ppafast takes (8-bit
+    samples, not a palette): LEVEL_FASTEST, the static or the fast model as
+    a sample shows, never the slow one, so it extracts about ten times as
+    quick as with the slow one (ppa --fast); LEVEL_FAST, the same on a
+    smaller sample, where the static model's tables weigh more, so the
+    fast one more often (smaller, a little slower); LEVEL_DEFAULT, also the
+    slow one where the sample shows it gains much (drawings); LEVEL_HIGH,
+    the slow one where it gains less (5%); LEVEL_MAX, every image with the
     slow model, a few percent smaller still (ppa --max). }
-  LEVEL_FAST = 1;
-  LEVEL_DEFAULT = 2;
-  LEVEL_MAX = 3;
-  LEVEL_NAMES: array[LEVEL_FAST..LEVEL_MAX] of string = ('fast', 'default', 'max');
+  LEVEL_FASTEST = 1;
+  LEVEL_FAST = 2;
+  LEVEL_DEFAULT = 3;
+  LEVEL_HIGH = 4;
+  LEVEL_MAX = 5;
+  LEVEL_NAMES: array[LEVEL_FASTEST..LEVEL_MAX] of string = ('fastest', 'fast', 'default', 'high', 'max');
   { zopfli's recipe (kind 2, encoder 3) costs a zopfli run to find and to
     rebuild (about 0.2 MB/s): by level, the most bytes an image stream may
-    have for it to be tried. Wira's choice (16/11/2026): -1 never, -2 small
-    images (64 KiB: about a second to extract at most), -3 every image. }
-  ZOP_MAX_BY_LEVEL: array[LEVEL_FAST..LEVEL_MAX] of SizeInt = (0, 64 * 1024, High(SizeInt));
+    have for it to be tried. Wira's choice (16/11/2026): the fast levels
+    never, the default small images (64 KiB: about a second to extract at
+    most), the highest every image. }
+  ZOP_MAX_BY_LEVEL: array[LEVEL_FASTEST..LEVEL_MAX] of SizeInt = (0, 0, 64 * 1024, 256 * 1024, High(SizeInt));
 
 var
   { For the tests and ppa selftest only: every image a model can take goes
@@ -124,7 +131,7 @@ type
   not change. maxVersion: the newest stream version it may write (from
   OLDEST_WRITTEN_VERSION to STREAM_VERSION); an image stream whose recipe
   needs a newer one goes as bytes. ppa1 (the zpaq-std plugin) passes 2: its
-  ZPAQL decodes version 2 only. level: LEVEL_FAST to LEVEL_MAX, how the
+  ZPAQL decodes version 2 only. level: LEVEL_FASTEST to LEVEL_MAX, how the
   model of an image is chosen when model is -1 (a parameter too, for the
   library's threads). }
 function Compress(const data: TBytes; out stream: TBytes; out why: string;
@@ -170,11 +177,13 @@ const
   { the model of an image of 8-bit samples (ChooseModel), by its size on a
     sample of SAMPLE_BYTES: the static one unless STATIC_LOSS percent larger
     than the fast one; the slow one where SLOW_GAIN percent smaller than
-    the fast one }
-  SLOW_GAIN = 10;
-  STATIC_LOSS = 15;
+    the fast one; by level (LEVEL_FASTEST to LEVEL_HIGH; the two fastest
+    take no slow model, LEVEL_FAST's sample is SAMPLE_BYTES_FAST) }
+  SLOW_GAIN: array[LEVEL_FASTEST..LEVEL_HIGH] of Integer = (0, 0, 10, 5);
+  STATIC_LOSS: array[LEVEL_FASTEST..LEVEL_HIGH] of Integer = (15, 15, 5, 5);
   STATIC_MIN_BYTES = 256 * 1024;
   SAMPLE_BYTES = 256 * 1024;
+  SAMPLE_BYTES_FAST = 16 * 1024;
   INTERLACED_TRY_BYTES = 1024 * 1024;
 
 var
@@ -373,18 +382,19 @@ end;
   more than STATIC_LOSS percent larger than the fast one (drawings); then
   the slow one if it is SLOW_GAIN percent smaller than the fast one, else
   the fast one. Photographs take the static model. }
-function ChooseModel(var px: TPixels; slow, adam: Boolean; maxVersion: Integer): Integer;
-var y0, rows, rb, h: SizeInt; e: TArithEncoder; sStatic, sFast, sSlow: SizeInt;
+function ChooseModel(var px: TPixels; level: Integer; adam: Boolean; maxVersion: Integer): Integer;
+var y0, rows, rb, h: SizeInt; e: TArithEncoder; sStatic, sFast, sSlow: SizeInt; slow: Boolean;
 begin
   Result := MODE_FAST;
   rb := px.passes[0].rowBytes; h := px.passes[0].height;
   if (rb = 0) or (h = 0) then Exit;
+  slow := level >= LEVEL_DEFAULT;
   if Length(px.passes) <> 1 then begin
     { interlaced: no band to take, the whole image or nothing }
     if FilteredSize(px) > INTERLACED_TRY_BYTES then Exit(MODE_STATIC);
     y0 := 0; rows := High(SizeInt);
   end else begin
-    rows := SAMPLE_BYTES div rb;
+    if level = LEVEL_FAST then rows := SAMPLE_BYTES_FAST div rb else rows := SAMPLE_BYTES div rb;
     if rows < 8 then rows := 8;
     if rows >= h then begin y0 := 0; rows := h; end else y0 := (h - rows) div 2;
   end;
@@ -392,17 +402,17 @@ begin
   { a small image: its tables would weigh, and its time does not matter }
   if FilteredSize(px) >= STATIC_MIN_BYTES then begin
     sStatic := Length(EncodeImageStatic(px, y0, rows));
-    if Int64(sStatic) * 100 <= Int64(sFast) * (100 + STATIC_LOSS) then Exit(MODE_STATIC);
+    if Int64(sStatic) * 100 <= Int64(sFast) * (100 + STATIC_LOSS[level]) then Exit(MODE_STATIC);
   end;
   if not slow then Exit;
   if adam and AdamFits(px) then begin
     { interlaced: the Adam7 model is the slow one }
     e.Init; CodeImageAdam(px, @e, nil); sSlow := Length(e.Finish);
-    if Int64(sSlow) * 100 < Int64(sFast) * (100 - SLOW_GAIN) then Result := MODE_ADAM;
+    if Int64(sSlow) * 100 < Int64(sFast) * (100 - SLOW_GAIN[level]) then Result := MODE_ADAM;
     Exit;
   end;
   e.Init; CodeImageBand(px, y0, rows, @e, nil, maxVersion); sSlow := Length(e.Finish);
-  if Int64(sSlow) * 100 < Int64(sFast) * (100 - SLOW_GAIN) then Result := MODE_IMAGE;
+  if Int64(sSlow) * 100 < Int64(sFast) * (100 - SLOW_GAIN[level]) then Result := MODE_IMAGE;
 end;
 
 { the recipe kinds a stream version holds }
@@ -472,7 +482,7 @@ begin
   if (model = MODE_IMAGE) or ((model in [MODE_FAST, MODE_STATIC]) and FastEligible(info)) or
      ((model = MODE_ADAM) and adam) then
     plan.mode := model
-  else if (level <> LEVEL_MAX) and FastEligible(info) then plan.mode := ChooseModel(plan.px, level <> LEVEL_FAST, adam, maxVersion)
+  else if (level <> LEVEL_MAX) and FastEligible(info) then plan.mode := ChooseModel(plan.px, level, adam, maxVersion)
   else if adam then plan.mode := MODE_ADAM
   else plan.mode := MODE_IMAGE;
   Result := True;
@@ -839,8 +849,8 @@ begin
       [maxVersion, OLDEST_WRITTEN_VERSION, STREAM_VERSION]);
     Exit(False);
   end;
-  if (level < LEVEL_FAST) or (level > LEVEL_MAX) then begin
-    why := Format('level %d is not one of %d to %d', [level, LEVEL_FAST, LEVEL_MAX]);
+  if (level < LEVEL_FASTEST) or (level > LEVEL_MAX) then begin
+    why := Format('level %d is not one of %d to %d', [level, LEVEL_FASTEST, LEVEL_MAX]);
     Exit(False);
   end;
   was := StageEnter(stNone);

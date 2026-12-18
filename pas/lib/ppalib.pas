@@ -57,7 +57,7 @@ type
   THost = record
     alloc: function(size: SizeUInt): Pointer; cdecl;
     release: procedure(p: Pointer); cdecl;
-    { packing: 0 decoding; 1 to 3, encoding at that level (ppacodec's LEVEL_*) }
+    { packing: 0 decoding; 1 to 5, encoding at that level (ppacodec's LEVEL_*) }
     poolOpen: function(threads, packing: LongInt): Pointer; cdecl;
     poolSubmit: procedure(pool: Pointer; job: PJob); cdecl;
     poolWait: procedure(pool: Pointer; job: PJob); cdecl;
@@ -404,7 +404,7 @@ begin
   if (output = nil) or (outSize = nil) then Exit(PPA_E_ARG);
   output^ := nil; outSize^ := 0;
   if (input = nil) and (size > 0) then Exit(PPA_E_ARG);
-  if (level < LEVEL_FAST) or (level > LEVEL_MAX) then Exit(PPA_E_ARG);
+  if (level < LEVEL_FASTEST) or (level > LEVEL_MAX) then Exit(PPA_E_ARG);
   threads := Threads1to64(threads);
   try
     try
@@ -465,7 +465,7 @@ end;
 function ppa_filter_encode_level(read: TReadFn; readCtx: Pointer; write: TWriteFn; writeCtx: Pointer;
                                  threads, level: LongInt): LongInt; cdecl;
 begin
-  if (level < LEVEL_FAST) or (level > LEVEL_MAX) then Exit(PPA_E_ARG);
+  if (level < LEVEL_FASTEST) or (level > LEVEL_MAX) then Exit(PPA_E_ARG);
   try
     Result := ppafilter_encode(read, readCtx, write, writeCtx, Threads1to64(threads), level);
   except

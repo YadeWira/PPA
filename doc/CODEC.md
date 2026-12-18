@@ -25,7 +25,7 @@ over a large corpus, is the oracle for the whole project.
 | 2 | `ppapreflate` | one deflate stream's API, independent of PNG (for PDA too): stream ↔ its bytes + a recipe (the framing, and how the deflate data is made: kind 0, zlib's parameters; kind 1, and zlib's flushes and parameter changes; kind 2, miniz's flags or libdeflate's level; kind 3, a predictor and its corrections; `PREFLATE.md`), checked bit for bit; the codec keeps each image stream's recipe | kind 0 (zlib's parameters exact), written as stream version 2 writes it; kinds 1 (zlib's flushes), 2 (miniz exact) and 3 (a zlib-like predictor and corrections: any stream) in codec stream version 3; kind 2's libdeflate (its own compressor) in version 4, zopfli in 5 and its Rust port in 6, zlib-ng in 7 |
 | 3 | `ppapixels` | filtered scanlines ↔ pixels + each line's filter, interlaced or not | done |
 | 4 | `ppaarith` | binary arithmetic coder, adaptive bit counters, stretch and squash | done |
-| 5 | `ppastatic`, `ppafast`, `ppamodel` | modelling the pixels (three models, chosen by image and level: never the slow one for an image the others take with `-1`, the slow one for all with `-3`), the deflate corrections and the raw bytes | static and fast models; slow one, second version |
+| 5 | `ppastatic`, `ppafast`, `ppamodel` | modelling the pixels (three models, chosen by image and level: never the slow one for an image the others take with `-1` or `-2`, the slow one for all with `-5`), the deflate corrections and the raw bytes | static and fast models; slow one, second version |
 | 6 | `ppacodec` | the compressed stream, verified at compress time | done |
 | 7 | `ppaformat`, `ppacli` | the `.ppa` file (`FORMAT.md`) and the `ppa` command (`CLI.md`) | done |
 
@@ -481,11 +481,17 @@ of them) or all of it when smaller, and the slow model takes the image
 when it is at least 10% smaller there. Photographs stay with the fast one;
 the corpus goes from 57.37% (every image fast) to 55.02% (the slow model
 everywhere: 51.03%). The sample costs about 0.3 s a photo when
-compressing. The levels (`ppa -1`, `-2`, `-3`, `Compress`'s `level`,
+compressing. The levels (`ppa -1` to `-5`, `Compress`'s `level`,
 written nowhere: the stream keeps each image's model) change only this
-choice: `-1` skips the slow model's trial (the static or the fast one
-takes the image), `-2` is the choice above, `-3` (`--max`) takes the slow
-model for every image.
+choice and how far zopfli is tried: `-1` (`--fast`) skips the slow
+model's trial (the static or the fast one takes the image), `-2` the
+same on a 16 KB sample (the static model's tables weigh more there, so
+the fast one more often), `-3` is the choice above, `-4` the same with a smaller margin (the slow model where it gains
+5%, zopfli up to 256 KiB), `-5`
+(`--max`) takes the slow model for every image. Three levels from 0.4.0
+to 0.7.x (`-1`, `-2`, `-3`, today's `-1`, `-3`, `-5`); the sections below
+dated before 17/12/2026 name them so. Five since 17/12/2026 (Wira's: each
+against one of packPNG's modes, below).
 
 **Decompressing the 20 photos, one thread** (116 MB of pixels): 116 s to
 27.5 s. The model was 90% of it; then zlib's choices rebuilt, the filters,
@@ -532,7 +538,7 @@ photo: about 0.12 s (the fast model: 0.85 s).
 
 **The choice** (`ChooseModel`, compressing only): the three models code a
 sample of the image (the lines in its middle, 256 KB, or all of it); the
-static model takes it unless it is more than 25% (15% since 07/11/2026) larger than the fast
+static model takes it unless it is more than 25% (15% since 07/11/2026, 5% since 17/12/2026) larger than the fast
 one, or the image is smaller than 256 KB (its tables would weigh, and its
 time does not matter); otherwise the slow model if it is 10% smaller than
 the fast one, else the fast one. Photographs take the static model,
@@ -604,13 +610,25 @@ somewhat busier than for the tables above):
 
 **How much larger the static model may be** than the fast one on the
 sample, and still be taken (`STATIC_LOSS`, a choice of speed against size;
-Wira's, 07/11/2026: 15%). One thread, the same build:
+Wira's, 07/11/2026: 15%; 17/12/2026: 5%, below). One thread, the same build:
 
 | `STATIC_LOSS` | photos | `x` | corpus | `x` | generated | `x` |
 |---|---|---|---|---|---|---|
 | 25% | 61.20% | 13.6 s | 56.38% | 63.4 s | 61.53% | 37.7 s |
 | **15%** | **60.51%** | **15.4 s** | **56.30%** | 64.7 s | **58.86%** | 39.5 s |
 | 10% | 59.67% | 18.3 s | 55.44% | 68.5 s | 58.86% | 39.7 s |
+
+Again before the freeze (17/12/2026, the models of stream version 7; the
+time of `ppa a` / `ppa x`, one thread). 0% gives the same bytes as 5%;
+`-3` does not take the static model. Wira's choice: 5%, size first.
+
+| `STATIC_LOSS` | photos | `a` / `x` | corpus | `a` / `x` | generated | `a` / `x` |
+|---|---|---|---|---|---|---|
+| 15% | 60.42% | 35.6 / 17.3 s | 55.83% | 155 / 72 s | 55.56% | 116 / 50 s |
+| **5%** | **58.76%** | 49.6 / 22.4 s | **54.56%** | 157 / 71 s | 55.56% | 113 / 48 s |
+
+Eleven of the 20 photos go from the static model to the fast one, 3-6%
+smaller each; with 8 threads the photos take 15.1 / 7.5 s (8.9 / 4.1 s).
 
 The slow model's own margin (`SLOW_GAIN`, 10%): 5% gives the corpus
 55.49% for 19% more time to extract, 2% 53.93% for 61% more.
@@ -869,6 +887,53 @@ times of runs side by side, within about 5%):
 
 Each part pays for what it costs; the time is the model's own (about 860
 instructions a bit, the counters' and the mixer's), not memory's.
+
+## Five levels against packPNG's modes (17/12/2026)
+
+Wira asked for five levels, each against one of packPNG's five modes
+(2.0n, the release of 16/12/2026; `-tncp` built from its source). The
+three sets, 8 at once (packPNG 8 processes, `ppa -th 8`), every file
+extracted and compared; load 4-11 on the two Xeon E5-2697A v4. packPNG
+`-fast` gives 12 of the corpus's 70 files back wrong or not at all (they
+count at their own size); on the photos it stores (99.6%).
+
+| corpus (70 files, 32.9 MB) | size | `a` | `x` |
+|---|---|---|---|
+| packPNG `-fast` | 82.46% | 9.8 s | 4.4 s |
+| **PPA `-1`** | **58.77%** | 11.1 s | 5.5 s |
+| packPNG `-tpcl` | 81.70% | 10.1 s | 4.3 s |
+| **PPA `-2`** | **57.49%** | 10.3 s | 5.5 s |
+| packPNG (default) | 76.99% | 11.3 s | 4.5 s |
+| **PPA `-3`** | **54.56%** | 39.5 s | 20.0 s |
+| packPNG `-tncp` | 79.29% | 15.8 s | 12.7 s |
+| **PPA `-4`** | **50.80%** | 49.9 s | 39.1 s |
+| packPNG `-preflate-max` | 71.07% | 26.8 s | 25.5 s |
+| **PPA `-5`** | **50.44%** | 56.6 s | 58.0 s |
+
+| | photos (20, 40.3 MB) | `a` / `x` | generated (75, 15.7 MB) | `a` / `x` |
+|---|---|---|---|---|
+| packPNG `-fast` | 99.58% | 1.3 / 0.0 s | 82.17% | 1.3 / 0.3 s |
+| PPA `-1` | 60.51% | 4.4 / 2.0 s | 56.62% | 8.1 / 4.0 s |
+| packPNG `-tpcl` | 91.52% | 7.5 / 1.3 s | 82.55% | 6.3 / 1.7 s |
+| PPA `-2` | 58.84% | 5.9 / 3.1 s | 56.62% | 8.0 / 3.8 s |
+| packPNG (default) | 73.92% | 11.6 / 1.3 s | 75.59% | 11.4 / 1.7 s |
+| PPA `-3` | 58.76% | 15.5 / 7.7 s | 55.56% | 16.2 / 7.2 s |
+| packPNG `-tncp` | 88.46% | 22.5 / 22.0 s | 81.98% | 14.6 / 13.9 s |
+| PPA `-4` | 58.49% | 16.4 / 8.4 s | 55.49% | 16.9 / 7.6 s |
+| packPNG `-preflate-max` | 81.59% | 14.7 / 14.3 s | 71.92% | 9.1 / 8.9 s |
+| PPA `-5` | 57.84% | 37.1 / 19.5 s | 50.92% | 27.0 / 14.2 s |
+
+Every PPA level is smaller than every packPNG mode on every set; `-1`
+and `-2` about as quick as `-fast` and `-tpcl` on the corpus; from `-3`
+up PPA is slower, packPNG's WebP extracting quickest of all. The new
+levels: `-2`, `-1`'s trial on a 16 KB sample, where the static model's
+tables weigh more, so the fast one more often (the 20 photos 2.8%
+smaller, half again the time to extract); `-4`, `SLOW_GAIN` 5%, zopfli
+up to 256 KiB (Wira's: the five levels about evenly spaced, the three
+sets weighted 59.18%, 57.95%, 56.64%, 55.11%, 53.88%; `SLOW_GAIN` 3% and
+zopfli up to 1 MiB gave 54.57%, too near `-5`; 7%, 55.81%). A first `-1`, the static model with no trial, was
+dropped: 74.40% of the corpus (69.13% of the generated set), 15 points
+above the next level for a third less time (7.3 / 3.6 s).
 
 ## Speed, first pass (31/10/2026)
 

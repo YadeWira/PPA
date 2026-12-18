@@ -85,7 +85,7 @@ and no exception leaves the library: errors are return codes.
 |---|---|
 | `ppa_version()` | `"ppa 0.7.3"` |
 | `ppa_compress(in, size, &out, &out_size, threads)` | a file of the PNG family → a `.ppa` (the command's format: size and BLAKE3 hash inside; no extension kept); `PPA_E_NOT_TAKEN` for a file PPA does not take or does not make smaller |
-| `ppa_compress_level(in, size, &out, &out_size, threads, level)` | the same at a level (since 0.4.0): `PPA_LEVEL_FAST` (1, the command's `-1`), `PPA_LEVEL_DEFAULT` (2, what `ppa_compress` does) or `PPA_LEVEL_MAX` (3, `-3`); another level is `PPA_E_ARG`. Nothing records it: every release since 0.2.0 reads a file of any level |
+| `ppa_compress_level(in, size, &out, &out_size, threads, level)` | the same at a level (since 0.4.0): `PPA_LEVEL_FASTEST` (1, the command's `-1` or `--fast`), `PPA_LEVEL_FAST` (2, `-2`), `PPA_LEVEL_DEFAULT` (3, what `ppa_compress` does), `PPA_LEVEL_HIGH` (4, `-4`) or `PPA_LEVEL_MAX` (5, `-5`); five since 0.8.0 (before: 1 fast, 2 default, 3 max; 1 is the same level, and a program built with an older ppa.h gets a quicker level than it asked for, never a wrong file); another level is `PPA_E_ARG`. Nothing records it: every release since 0.2.0 reads a file of any level |
 | `ppa_decompress(in, size, &out, &out_size, max_size, threads)` | a `.ppa` → the original, checked against its size and hash; `PPA_E_VERSION` for one a newer PPA wrote |
 | `ppa_filter_encode(read, ctx, write, ctx, threads)` | the filter: every byte read → its stream, written |
 | `ppa_filter_encode_level(read, ctx, write, ctx, threads, level)` | the filter at a level, as `ppa_compress_level` (since 0.4.0) |
@@ -135,7 +135,8 @@ stream, bit for bit.
   are a zlib header), or'ed with a level, `PPA_DEFLATE_LEVEL_FAST`,
   `_DEFAULT` (none given) or `_MAX`: how far the search tries zopfli, the
   slow encoder (never; streams of up to 64 KiB; every stream), as the
-  command's `-1`, `-2` and `-3` do for an image's.
+  command's `-1`, `-3` and `-5` do for an image's (three levels, the same
+  values since 0.7.0).
 - **`consumed`:** where the stream ended (the Adler-32 counted when it is
   the right one). The bytes after it are not in the recipe: they are the
   caller's (a PDF's `/Length` may be too long).
@@ -203,12 +204,15 @@ be 7-Zip's: the x64 `ppa.dll` for 64-bit 7-Zip, the x86 one for 32-bit
 7z x images.7z
 ```
 
-7-Zip's level (`-mx`, or `-m0=PPA:x9` for PPA alone; since 0.4.0) picks
-PPA's: `-mx1` to `-mx3` its level 1 (no slow model where the fast or the
-static one takes the image: quicker to extract), `-mx4` to `-mx6` (`-mx5`
-is 7-Zip's default) level 2, `-mx7` to `-mx9` level 3 (the slow model for
-every image: smaller, ten to forty times slower to extract). Extracting
-needs nothing: the level is not written.
+7-Zip's level (`-mx`, or `-m0=PPA:x9` for PPA alone; since 0.4.0, five
+levels since 0.8.0) picks PPA's: `-mx0` and `-mx1` its level 1 (no slow
+model where the fast or the static one takes the image: the quickest to
+extract), `-mx2` and `-mx3` level 2 (the same on a smaller sample), `-mx4`
+to `-mx6` (`-mx5` is 7-Zip's default)
+level 3, `-mx7` and `-mx8` level 4 (the slow model where it gains less
+too), `-mx9` level 5 (the slow model for every image: smallest, ten to
+forty times slower to extract). Extracting needs nothing: the level is not
+written.
 
 A stream a newer PPA wrote (`PPA_E_VERSION`) comes out of the plugin as
 `E_NOTIMPL`, which 7-Zip reports as "Unsupported Method" for the block's

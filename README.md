@@ -43,10 +43,10 @@ a family of recompressors that share its byte-for-byte rule:
   image by image, and its deflate stream rebuilt bit for bit: zlib's from
   its parameters (flushes too), miniz's from its flags, libdeflate's and
   oxipng's from their level, zopfli's (zopflipng, advpng -z4, oxipng
-  --zopfli) from its iterations (up to 64 KiB at the default level, any at
-  `-3`), zlib-ng's (Fedora's zlib, python-zlib-ng) from its parameters and
-  how the program fed it, and any other encoder's from a predictor and a
-  few corrections.
+  --zopfli) from its iterations (up to 64 KiB at the default level, 256
+  KiB at `-4`, any at `-5`), zlib-ng's (Fedora's zlib, python-zlib-ng) from
+  its parameters and how the program fed it, and any other encoder's from
+  a predictor and a few corrections.
 - **APNG**: every frame's stream, the same way.
 - **MNG**: the PNG and JNG images it embeds.
 - **JNG**: its JPEG through [PJA](https://github.com/YadeWira/PJA)'s codec.
@@ -76,38 +76,39 @@ ppa list packed/*.ppa             # sizes and hashes
 
 ## Against other compressors
 
-The published PPA 0.5.0, one file at a time, against the other
-recompressors that give a PNG back byte for byte (16/11/2026; packPNG and
-precomp measured on 13/11/2026, on the same machine):
-[packPNG](https://github.com/YadeWira/packPNG) 2.0l (its default: preflate
+PPA 0.8.0 (main, 17/12/2026; not yet released) against the byte-exact PNG
+recompressors [packPNG](https://github.com/YadeWira/packPNG) 2.0n (preflate
 and WebP-lossless) and [precomp](https://github.com/schnaader/precomp-cpp)
-0.4.7 (preflate and LZMA). Each set's whole output against its input, every
-file extracted and compared (every tool took and gave back every file;
-[how, and the details][wComp]).
+0.4.7 (preflate and LZMA), one file at a time; each set's whole output
+against its input, every file extracted and compared ([details][wComp]).
 
-| set | files | size | packPNG 2.0l | precomp 0.4.7 | PPA 0.5.0 |
+| set | files | size | packPNG 2.0n | precomp 0.4.7 | PPA 0.8.0 |
 |---|---|---|---|---|---|
-| the PNG family of a sample corpus (PNG, APNG, MNG, JNG, CgBI) | 70 | 32.9 MB | 76.99% | 97.81% | **56.22%** |
-| photos as PNG (1.3 to 2.9 MP) | 20 | 40.3 MB | 73.92% | 103.62% | **60.51%** |
-| generated (zlib levels, filters and strategies, colour types, 16 bits, Adam7, optipng, oxipng) | 75 | 15.7 MB | 75.59% | 95.86% | **57.10%** |
+| the PNG family of a sample corpus (PNG, APNG, MNG, JNG, CgBI) | 70 | 32.9 MB | 76.99% | 97.81% | **54.56%** |
+| photos as PNG (1.3 to 2.9 MP) | 20 | 40.3 MB | 73.92% | 103.62% | **58.76%** |
+| generated (zlib levels, filters and strategies, colour types, 16 bits, Adam7, optipng, oxipng) | 75 | 15.7 MB | 75.59% | 95.86% | **55.56%** |
 
-Speed on the 20 photos (two Xeon E5-2697A v4; "8 at once": `ppa -th 8`,
-the others 8 processes; the best of three runs):
+Speed on the 20 photos (two Xeon E5-2697A v4; 8 at once: `ppa -th 8`):
 
-| | packPNG 2.0l | precomp 0.4.7 | PPA 0.5.0 |
+| | packPNG 2.0n | precomp 0.4.7 | PPA 0.8.0 |
 |---|---|---|---|
-| compress, 1 thread | 75.5 s | **16.8 s** | 28.3 s |
-| decompress, 1 thread | **8.0 s** | 11.6 s | 11.5 s |
-| compress, 8 at once | 12.3 s | **2.6 s** | 4.9 s |
-| decompress, 8 at once | **1.3 s** | 1.8 s | 2.0 s |
+| compress, 1 thread | 79.9 s | **17.7 s** | 49.6 s |
+| decompress, 1 thread | **8.2 s** | 11.9 s | 22.4 s |
+| compress, 8 at once | 11.6 s | **2.7 s** | 15.5 s |
+| decompress, 8 at once | **1.3 s** | 1.9 s | 7.7 s |
 
-PPA is the smallest on every set, 18 to 27% smaller than packPNG, and
-compresses 2.7 times as fast as it; it is slower to decompress (1.4 times
-on one thread), as rebuilding the encoder's choices costs about as much as
-packPNG's whole decompression. Levels (8 at once): `-1` (`--fast`) 58.79%,
-60.51%, 58.46%, extracting in 6.0, 2.1, 4.0 s; `-2` as above; `-3`
-(`--max`) 50.96%, 58.53%, 53.89%, in 52.3, 18.3, 13.1 s. Later releases
-give the same `.ppa` on these sets.
+PPA is 20 to 29% smaller than packPNG, but slower to decompress: its
+context models cost as much to decode as to code. Its five levels against
+packPNG's modes, the corpus, 8 at once (size, compress / decompress; the
+other sets in [CODEC.md](doc/CODEC.md)):
+
+| level | PPA | packPNG 2.0n |
+|---|---|---|
+| `-1` (`--fast`) / `-fast` | **58.77%**, 11.1 / 5.5 s | 82.46% (12 files not back), 9.8 / 4.4 s |
+| `-2` / `-tpcl` | **57.49%**, 10.3 / 5.5 s | 81.70%, 10.1 / 4.3 s |
+| `-3` (default) / default | **54.56%**, 39.5 / 20.0 s | 76.99%, 11.3 / 4.5 s |
+| `-4` / `-tncp` | **50.80%**, 49.9 / 39.1 s | 79.29%, 15.8 / 12.7 s |
+| `-5` (`--max`) / `-preflate-max` | **50.44%**, 56.6 / 58.0 s | 71.07%, 26.8 / 25.5 s |
 
 ## Safe by design
 
@@ -128,13 +129,11 @@ files (15 to 266 KB, PNG, MNG, JNG and CgBI) with PJA's method, on
 | written promise that its files keep opening | **yes** ([STABILITY](doc/STABILITY.md)) | within 2.0x | no |
 
 Most of the others' wrong files are in files they keep as they are, where
-only a hash could see a flip; PPA's did that work in 204 of its 4,000. It
-is design, not luck: a stored hash and size, a decode-and-compare before
-writing, a temporary that takes the output's name only when it is complete
-and on the disk (and is deleted on Ctrl-C), and a clean refusal of
-anything it does not understand. What it does not do: repair a damaged
-`.ppa` (keep backups, or use an archiver with recovery records) or
-authenticate it (the hash catches accidents, not tampering).
+only a hash could see a flip (PPA's hash did that work in 204 of its
+4,000). It is design: a stored hash and size, a decode-and-compare before
+writing, a temporary renamed only when complete and on the disk, a clean
+refusal of what it does not understand. It does not repair a damaged
+`.ppa` (keep backups) or authenticate it (the hash catches accidents).
 
 ## Against archivers
 
@@ -152,13 +151,10 @@ default level and 7-Zip alone (`-mx=9`) for reference.
 | generated (75) | **25.71%**, 17.3 / 7.3 s | 60.43%, 7.4 / 6.8 s | 69.53%, 46.5 / 45.1 s | 52.27%, 0.9 / 0.2 s | 70.69%, 1.1 / 0.2 s |
 
 7-Zip + PPA is the smallest on every set, by far where files repeat an
-image (the corpus holds the same pictures in several files, the generated
-set five images written many ways): in one solid block LZMA2 finds the
-repeats PPA alone cannot. zpaq-std's `-sa` takes 30 points off the photos
-and makes `-m5` ten times faster on them, but leaves the corpus as it was
-(`ppa1`'s 7 MiB cap leaves its large files out). Aqueous is much faster
-and takes PNG too, but leaves 1.3 to 2.2 times as much as 7-Zip + PPA
-([details][wComp]).
+image: in one solid block LZMA2 finds the repeats PPA alone cannot.
+zpaq-std's `-sa` takes 30 points off the photos and makes `-m5` ten times
+faster on them, but leaves the corpus as it was (`ppa1`'s 7 MiB cap).
+Aqueous is much faster but leaves 1.3 to 2.2 times as much.
 
 ## In 7-Zip and zpaq-std
 

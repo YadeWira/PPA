@@ -368,7 +368,7 @@ struct coder {
   int32_t refs;
   int encode, streams;
   int threads;
-  int level;                   /* PPA's: 1 to 3 */
+  int level;                   /* PPA's: 1 to 5 */
 };
 
 static coder_t *from_mt(void *p) { return (coder_t *)((char *)p - offsetof(coder_t, mt_vt)); }
@@ -406,9 +406,10 @@ static HRESULT COMCALL m_threads(void *p, uint32_t threads) {
   return S_OK;
 }
 
-/* 7-Zip's level, 0 to 9 (5 by default), as PPA's: 1 (-1, --fast) up to 3,
-   2 (the default) from 4 to 6, 3 (-3, --max) from 7. No level, or another
-   property: PPA's default, and S_OK (each is optional for PPA). */
+/* 7-Zip's level, 0 to 9 (5 by default), as PPA's: 1 (--fast) up to 1, 2
+   at 2 and 3, 3 (the default) from 4 to 6, 4 at 7 and 8, 5 (--max) at 9. No
+   level, or another property: PPA's default, and S_OK (each is optional
+   for PPA). */
 static HRESULT COMCALL p_query(void *p, const guid_t *iid, void **out) { return c_query(from_props(p), iid, out); }
 static uint32_t COMCALL p_addref(void *p) { return c_addref(from_props(p)); }
 static uint32_t COMCALL p_release(void *p) { return c_release(from_props(p)); }
@@ -418,7 +419,7 @@ static HRESULT COMCALL p_set(void *p, const uint32_t *ids, const propvariant_t *
   for (uint32_t k = 0; k < n; k++) {
     if (ids[k] != PROP_LEVEL || props[k].vt != VT_UI4) continue;
     uint32_t x = props[k].v.u32;
-    c->level = x <= 3 ? 1 : x <= 6 ? 2 : 3;
+    c->level = x <= 1 ? 1 : x <= 3 ? 2 : x <= 6 ? 3 : x <= 8 ? 4 : 5;
   }
   return S_OK;
 }
@@ -447,7 +448,7 @@ static HRESULT new_coder(uint32_t index, int encode, const guid_t *iid, void **o
   c->streams = (int)METHODS[index].streams;
   c->vt = &CODER_VT;
   c->mt_vt = &CODER_MT_VT; c->props_vt = &CODER_PROPS_VT; c->refs = 1; c->encode = encode;
-  c->level = 2;
+  c->level = 3;
   /* extracting, 7-Zip tells only the first coder of the chain that takes
      it (LZMA2 or zstd) how many threads to use: -mmt on the command line,
      else the processors (up to 8). A 32-bit 7-Zip keeps to its 2 (the
