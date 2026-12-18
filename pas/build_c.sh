@@ -57,6 +57,12 @@ sed 's/@ZLIB_SYMBOL_PREFIX@//g' "$ZNG/zlib-ng.h.in" > "$OUT/zng-gen/zlib-ng.h"
 cp "$ZNG/zconf-ng.h.in" "$OUT/zng-gen/zconf-ng.h"
 cp "$ZNG/zlib_name_mangling.h.empty" "$OUT/zng-gen/zlib_name_mangling-ng.h"
 ZNGF="-DDISABLE_RUNTIME_CPU_DETECTION -include $HERE/ppazngmangle.h -I$OUT/zng-gen -I$ZNG"
+# x86-64 Windows: gcc reaches another object's data through a .refptr
+# entry in a COMDAT section of each object, which FreePascal's internal
+# linker drops as unused and then fails on (internal error 200603061);
+# the small model reaches it directly (zlib-ng is the only C here that
+# shares data between its objects)
+case "$($CC -dumpmachine 2>/dev/null)" in x86_64-*mingw*|x86_64-*windows*) ZNGF="$ZNGF -mcmodel=small" ;; esac
 for f in deflate deflate_fast deflate_huff deflate_medium deflate_quick deflate_rle deflate_slow deflate_stored \
          trees insert_string insert_string_roll adler32 zutil \
          arch/generic/adler32_c arch/generic/adler32_fold_c arch/generic/compare256_c arch/generic/slide_hash_c; do

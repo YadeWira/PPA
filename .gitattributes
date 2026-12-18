@@ -4,3 +4,4 @@ tests/recipes/*.raw binary
 tests/recipes/*.zlib binary
 tests/recipes/*.recipe binary
 tests/png3/* binary
+tests/pparef.tsv -text

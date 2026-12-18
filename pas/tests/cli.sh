@@ -90,6 +90,7 @@ mkdir -p "$W/ref"
 nref=0
 while IFS="$(printf '\t')" read -r ref src; do
   [ "$ref" = ppa ] && continue
+  src=${src%"$(printf '\r')"}   # a checkout with core.autocrlf (.gitattributes keeps it LF)
   rm -rf "$W/ref"; mkdir -p "$W/ref"
   "$PPA" x -q --output-dir="$W/ref" "tests/$ref" || fail "x of tests/$ref"
   o=$(ls "$W/ref"/* 2>/dev/null | head -1)
