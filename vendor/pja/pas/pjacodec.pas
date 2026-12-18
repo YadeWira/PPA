@@ -49,7 +49,7 @@ uses SysUtils, pjajpeg, pjajls;
 
 const
   { PJA's release: the command and the zpaq-std plugin say this one }
-  PJA_VERSION = '0.9.15';
+  PJA_VERSION = '0.9.18';
   { 5 since 0.0.1: the predictions' arithmetic made 32-bit (pjamodel.W32),
     so a ZPAQL decoder can follow it exactly; 4 streams decoded with the
     64-bit one and are no longer read }
@@ -503,14 +503,11 @@ type
   end;
   TRange = record first, last: Int64; end;
 
-function DecodeHead(const head: TBytes; maxRaw: SizeInt; out h: THead): TCodecResult;
-var cd: TCoder; raw: TBytes;
+{ DecodeHead's part after the raw bytes }
+function DecodeHeadRest(var cd: TCoder; const raw: TBytes; out h: THead): TCodecResult;
 begin
   h := Default(THead);
   Result := CodecFail(ceOk);
-  cd.InitDecoder(head, 0);
-  raw := nil;
-  if not CodeRaw(cd, raw, maxRaw) then Exit(CodecFail(ceTooLarge));
   h.isLs := IsJls(raw);
   if h.isLs then begin
     Result.jpeg := ParseJlsHeaders(raw, h.jl);
@@ -530,6 +527,16 @@ begin
       h.nb := JlsBandCount(h.jl);
     end else h.nb := BandCount(h.j);
   end;
+end;
+
+function DecodeHead(const head: TBytes; maxRaw: SizeInt; out h: THead): TCodecResult;
+var cd: TCoder; raw: TBytes;
+begin
+  h := Default(THead);
+  cd.InitDecoder(head, 0);
+  raw := nil;
+  if not CodeRaw(cd, raw, maxRaw) then Exit(CodecFail(ceTooLarge));
+  Result := DecodeHeadRest(cd, raw, h);
 end;
 
 { Where each of the nb bands lies in the stream, the header stream being
@@ -959,7 +966,41 @@ end;
 
 function DecompressOne(const stream: TBytes; out jpeg: TBytes; maxRaw: SizeInt; threads: Integer;
                        expected: SizeInt; const quirks: TQuirks): TCodecResult;
-var h: THead; jobs: array of TBandJob; r: array of TRange; b: Integer; len: Int64; model: TModelKind;
+const
+  { raw bytes still to decode past the EOI for the bands to start before
+    them (about 0.1 s of the raw model) }
+  EARLY_RAW_LEFT = 256 * 1024;
+var h: THead; jobs: TBandJobs; r: array of TRange; b: Integer; len: Int64; model: TModelKind;
+    cd: TCoder; rp: TRawPieces; early: Boolean; step: SizeInt; head, pre: TBytes; jr: TJpegResult;
+    th: TBandsThread; sj: TJpeg; eoi: SizeInt;
+
+  { where the EOI ends in d's first n bytes, walking its markers and
+    segments as pjajpeg.Parse does (raw bytes: no entropy-coded data); -1
+    if they end before it, -2 if the walk cannot go on }
+  function RawEoi(const d: TBytes; n: SizeInt): SizeInt;
+  var p: SizeInt; m: Byte;
+  begin
+    Result := -2;
+    if (n < 4) or (d[0] <> $FF) or (d[1] <> $D8) then begin
+      if n < 4 then Result := -1;
+      Exit;
+    end;
+    p := 2;
+    while True do begin
+      if p >= n then Exit(-1);
+      if d[p] <> $FF then Exit(-2);
+      while (p < n) and (d[p] = $FF) do Inc(p);
+      if p >= n then Exit(-1);
+      m := d[p]; Inc(p);
+      if m = $D9 then Exit(p);
+      if (m = 0) or (m = $D8) or (m = $01) then Exit(-2);
+      if (m >= $D0) and (m <= $D7) then Continue;
+      if p + 2 > n then Exit(-1);
+      if (SizeInt(d[p]) shl 8 or d[p + 1]) < 2 then Exit(-2);
+      Inc(p, SizeInt(d[p]) shl 8 or d[p + 1]);
+    end;
+  end;
+
 begin
   jpeg := nil;
   Result := CodecFail(ceOk);
@@ -977,8 +1018,49 @@ begin
   end;
   len := GetU32(stream, 2);
   if STREAM_HEADER + len > Length(stream) then Exit(CodecFail(ceBadStream));
-  Result := DecodeHead(Copy(stream, STREAM_HEADER, len), maxRaw, h);
-  if not Result.Ok then Exit;
+  head := Copy(stream, STREAM_HEADER, len);
+  { the raw bytes a piece at a time, until the image's headers and its EOI
+    are in: the bands then start while the rest of them (an MPO's second
+    image, a camera's trailer) is decoded here, and the padding bits after
+    them. ParseHeaders stops at the EOI, so what follows it changes nothing
+    it makes but j.raw, put whole once all is decoded }
+  early := False;
+  if (threads >= 2) and RawPieceable then begin
+    h := Default(THead);
+    cd.InitDecoder(head, 0);
+    if not RawPieceStart(cd, maxRaw, rp) then Exit(CodecFail(ceTooLarge));
+    step := 16384;
+    while rp.decoded < rp.len do begin
+      RawPieceMore(cd, rp, rp.decoded + step);
+      step := 2 * step;
+      { the segments walked as Parse does, to the EOI: not there yet, go on;
+        there, parsed once, if enough follows it to be worth a thread
+        (else all of it here first, the bands then on all the threads) }
+      eoi := RawEoi(rp.raw, rp.decoded);
+      if eoi = -1 then Continue;
+      if (eoi >= 0) and (rp.len - eoi >= EARLY_RAW_LEFT) then begin
+        pre := Copy(rp.raw, 0, rp.decoded);
+        if not IsJls(pre) then begin
+          jr := ParseHeaders(pre, h.j);
+          early := jr.Ok and (h.j.eoi = eoi) and not h.j.lossless;
+        end;
+      end;
+      Break;
+    end;
+    pre := nil;
+    if early then begin
+      Result.jpeg := jr;
+      h.isLs := False;
+      h.nb := BandCount(h.j);
+    end else begin
+      RawPieceEnd(cd, rp);
+      Result := DecodeHeadRest(cd, rp.raw, h);
+      if not Result.Ok then Exit;
+    end;
+  end else begin
+    Result := DecodeHead(head, maxRaw, h);
+    if not Result.Ok then Exit;
+  end;
   { the fast model and version 7's are for a JPEG's coefficients only, the
     blended predictors for samples only (not the JPEG-LS symbols) }
   if (h.isLs or h.j.lossless) and not (model in [mkFull, mkBlend]) then Exit(CodecFail(ceBadStream));
@@ -1014,7 +1096,32 @@ begin
     jobs[b].band := b; jobs[b].encoding := False; jobs[b].input := stream;
     jobs[b].first := r[b].first; jobs[b].last := r[b].last;
   end;
-  RunBands(jobs, threads);
+  if early then begin
+    { the bands on the other threads, the raw bytes' rest here; the
+      padding bits into a copy of the scans, which the bands read }
+    th := nil;
+    try
+      th := TBandsThread.Create(True);
+    except
+      th := nil;
+    end;
+    try
+      if th <> nil then begin
+        th.jobs := @jobs; th.threads := Max(1, threads - 1); th.FreeOnTerminate := False;
+        th.Start;
+      end;
+      RawPieceEnd(cd, rp);
+      sj := Default(TJpeg);
+      sj.scans := Copy(h.j.scans);
+      CodeScanBits(cd, sj);
+    finally
+      if th <> nil then begin th.Join; th.Free; end;
+    end;
+    if th = nil then RunBands(jobs, threads);
+    for b := 0 to High(sj.scans) do h.j.scans[b].padbit := sj.scans[b].padbit;
+    h.j.raw := rp.raw;
+  end else
+    RunBands(jobs, threads);
   for b := 0 to h.nb - 1 do
     if not jobs[b].ok then Exit(CodecFail(ceBadStream));
   if h.isLs then Result.jpeg := RecomposeJls(h.jl, jpeg) else Result.jpeg := Recompose(h.j, jpeg, expected);
@@ -1085,8 +1192,13 @@ const
   MAX_EDITS = 4096;
   { RepairJpeg's tries: one repair each, then the file parsed again }
   MAX_REPAIRS = 64;
-  { and a cut scan's: each RST its filler needs is one more }
-  MAX_FILL_TRIES = 4096;
+  { and a cut scan's: each RST its filler needs is one more, but intervals
+    copied many at a time and the padding set at once keep a real cut file
+    under about 110 (71 camera and test JPEGs cut at 40, 70 and 95%); a
+    damaged one with uneven intervals would go on to the limit, each try a
+    decode of the whole file: so few tries, and a cap on the bytes decoded }
+  MAX_FILL_TRIES = 512;
+  MAX_FILL_BYTES = Int64(1) shl 30;
   MAX_QUIRK_SCANS = 256;
 
 type
@@ -1371,6 +1483,8 @@ type
 function RepairJpeg(const data: TBytes; out fixed: TBytes; out edits: TEdits): Boolean;
 var j: TJpeg; r: TJpegResult; t, t2: Integer; p, q, k, start, count, after, trimmed, rst1, rst2, at: SizeInt;
     b: Byte; e: TEdit; tmp, rebuilt, filler, interval, before: TBytes; copying: Boolean;
+    cap, copied: SizeInt; work: Int64; ck: TFillCheck; rstFirst, rstBase: SizeInt;
+    {$ifdef PJA_FILLVERIFY} j2: TJpeg; r2: TJpegResult; o1, o2: TBytes; {$endif}
 
   { how many RSTs the scan around d[q] has before q: from its SOS (inside
     entropy-coded data FF is followed by 00 or an RST only); -1 if none }
@@ -1386,6 +1500,19 @@ var j: TJpeg; r: TJpegResult; t, t2: Integer; p, q, k, start, count, after, trim
       if (d[i] = $FF) and (d[i + 1] >= $D0) and (d[i + 1] <= $D7) then Inc(Result);
   end;
 
+  { RstsBefore(tmp, q) for a q in the filler or past it: the scan's RSTs
+    before p counted once (rstBase, from rstFirst on), the filler's each
+    time. The filler has no FF DA (its bytes are zeros, padding bits and
+    RSTs), so the scan is the one before p }
+  function RstsInTry(const d: TBytes; q: SizeInt): SizeInt;
+  var i: SizeInt;
+  begin
+    if rstBase < 0 then Exit(RstsBefore(d, q));
+    Result := rstBase;
+    for i := Max(rstFirst, p - 1) to q - 2 do
+      if (d[i] = $FF) and (d[i + 1] >= $D0) and (d[i + 1] <= $D7) then Inc(Result);
+  end;
+
   { fixed with the filler at p }
   function WithFiller(const f: TBytes): TBytes;
   begin
@@ -1397,13 +1524,17 @@ var j: TJpeg; r: TJpegResult; t, t2: Integer; p, q, k, start, count, after, trim
 
   { the filler about to be given up after intervals were copied into it:
     their lengths can vary (a byte or so: not every interval is the same
-    bits), so the filler as it was before the first copy, and one decode an
-    interval from there, as without copying; False if there was no copy }
+    bits, and a scan's last interval is often shorter), so the filler as it
+    was before the last copy, and from there copies of half as many
+    intervals at most, down to one decode an interval (without copying);
+    False if there was no copy to undo }
   function Uncopy: Boolean;
   begin
     Result := copying and (before <> nil);
     if not Result then Exit;
-    filler := before; before := nil; copying := False;
+    filler := before; before := nil;
+    cap := copied div 2;
+    if cap < 1 then copying := False;
     trimmed := -1; rst1 := -1; rst2 := -1;
   end;
 
@@ -1484,10 +1615,38 @@ begin
             filler after the third gets them all at once instead of one
             decode for each padding bit and each RST }
           rst1 := -1; rst2 := -1;
-          copying := True; before := nil;
+          copying := True; before := nil; cap := High(SizeInt); copied := 0;
+          work := 0;
+          { the file up to p decoded once, each try from there }
+          PrepareFill(fixed, p, ck);
+          { the scan's RSTs before p (RstsInTry): its SOS as RstsBefore
+            finds it, with its data starting before p }
+          rstBase := -1; rstFirst := 0;
+          k := p - 1;
+          while (k > 0) and not ((fixed[k - 1] = $FF) and (fixed[k] = $DA)) do Dec(k);
+          if (k > 0) and (k + 2 < p) then begin
+            rstFirst := k + 1 + (SizeInt(fixed[k + 1]) shl 8 or fixed[k + 2]);
+            if rstFirst <= p - 1 then rstBase := RstsBefore(fixed, p);
+          end;
           for t2 := 1 to MAX_FILL_TRIES do begin
             tmp := WithFiller(filler);
-            r := Decompose(tmp, j);
+            Inc(work, Length(tmp));
+            if work > MAX_FILL_BYTES then Exit;
+            r := DecomposeFill(tmp, ck, j);
+            {$ifdef PJA_FILLVERIFY}
+            r2 := Decompose(tmp, j2);
+            if (r2.err <> r.err) or
+               ((r.err in [jeBadRst, jeInconsistentPadding, jeDataAfterScan]) and
+                ((r2.pos <> r.pos) or (r2.value <> r.value))) then begin
+              WriteLn(StdErr, 'FILLVERIFY: ', r.Text, ' <> ', r2.Text, ' ready ', ck.ready); Halt(99);
+            end;
+            if r.Ok then begin
+              if not Recompose(j, o1).Ok or not Recompose(j2, o2).Ok or (Length(o1) <> Length(o2)) or
+                 ((Length(o1) > 0) and not CompareMem(@o1[0], @o2[0], Length(o1))) then begin
+                WriteLn(StdErr, 'FILLVERIFY: rebuilds differ'); Halt(99);
+              end;
+            end;
+            {$endif}
             if r.Ok then Break;
             q := r.pos - p;
             if (r.err = jeDataAfterScan) and (q >= 0) and (q <= Length(filler)) then begin
@@ -1504,6 +1663,14 @@ begin
               more of them set to 1 until they agree (the filler's bits are
               anyone's) }
             if (r.err = jeInconsistentPadding) and (q >= 1) and (q <= Length(filler)) and
+               (r.value >= 1) and (r.value <= 7) and
+               (filler[q - 1] and ((1 shl r.value) - 1) <> (1 shl r.value) - 1) then begin
+              { the parser says how many padding bits: all of them at once }
+              filler[q - 1] := filler[q - 1] or ((1 shl r.value) - 1);
+              trimmed := -1;
+              Continue;
+            end;
+            if (r.err = jeInconsistentPadding) and (q >= 1) and (q <= Length(filler)) and
                (filler[q - 1] and $7F <> $7F) then begin
               b := filler[q - 1];
               filler[q - 1] := b or ((b and $7F) shl 1 or 1) and $7F;
@@ -1512,7 +1679,7 @@ begin
               Continue;
             end;
             if (r.err = jeBadRst) and (q >= 0) and (q < Length(filler)) then begin
-              count := RstsBefore(tmp, r.pos);
+              count := RstsInTry(tmp, r.pos);
               if count < 0 then begin
                 if Uncopy then Continue;
                 Exit;
@@ -1520,12 +1687,13 @@ begin
               Insert(TBytes.Create($FF, $D0 + (count and 7)), filler, q);
               trimmed := -1;
               if copying and (rst1 >= 0) and (q - rst2 = rst2 - rst1) and (q - rst2 > 2) then begin
-                if before = nil then before := Copy(filler);
+                before := Copy(filler);
                 k := q - rst2;
                 interval := Copy(filler, rst2 + 2, k - 2);
                 at := q + 2;
-                while at + k <= Length(filler) do begin
-                  Inc(count);
+                copied := 0;
+                while (at + k <= Length(filler)) and (copied < cap) do begin
+                  Inc(count); Inc(copied);
                   Move(interval[0], filler[at], k - 2);
                   filler[at + k - 2] := $FF; filler[at + k - 1] := $D0 + (count and 7);
                   Inc(at, k);

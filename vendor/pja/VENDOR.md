@@ -1,8 +1,40 @@
-# PJA 0.9.15: the zpaq-std plugin, vendored
+# PJA 0.9.18: the zpaq-std plugin, vendored
 
-PJA (https://github.com/YadeWira/PJA), tag `v0.9.15`, commit `354981d`:
+PJA (https://github.com/YadeWira/PJA), tag `v0.9.18`, commit `b58879e`:
 only the sources the zpaq-std plugin is built from. MIT (`LICENSE`);
 `NOTICE` has the third-party notes.
+
+## What is new in 0.9.18
+
+Nothing in the plugin but its version: the 31 codecs write and read the
+same streams with the same ZPAQL, and take what 0.9.17's took. 0.9.18 adds
+`pja preview` to the command (pjapreview.pas, not vendored here).
+
+## What is new in 0.9.17
+
+Nothing in the plugin but its version: the 31 codecs write and read the
+same streams with the same ZPAQL, and take what 0.9.16's took. 0.9.17
+changes libpja's 7-Zip filter (pjafilter.c, not vendored here).
+
+## What is new in 0.9.16
+
+The 31 codecs write and read the same streams with the same ZPAQL, and
+take what 0.9.15's took. Changed in files of this directory, the bytes
+out the same:
+
+- extracting with threads (`zpaqstd_threads_v1`), a JPEG with 256 KB or
+  more after its EOI (a camera's trailer, a motion photo's video): its
+  bands start once the headers are decoded, and the rest of its raw bytes
+  is decoded meanwhile (`pjav7c.c`'s `pjav7_raw_d_part`, `pjamodel`,
+  `pjacodec`). A 7.7 MB photo with 2.7 MB after its EOI, extracted by
+  pja7 with 16 threads: 2.44 to 1.48 s, the same stream;
+- the repair of a cut scan decodes from the cut, in fewer tries and with a
+  cap (`pjajpeg`, `pjasysc.c`, `pjacodec`). The plugin never repairs (it
+  compresses without parts); the command and libpja do.
+
+Checked: built from this directory alone, the plugin lists the thirty-one
+codecs, pja2k at 30, and PJA's plugin probe passes on `tests/j2k`,
+`tests/jpg` and `tests/jls`.
 
 ## What is new in 0.9.15
 
@@ -307,7 +339,7 @@ target. The C first (`pas/build_c.sh <dir> [flags]`: `-O3 -fwrapv
 `{$L pjasysc.o}` and `{$L b3chunks.o}` find the objects. From this directory:
 
 ```sh
-export PJA_COMMIT=354981d
+export PJA_COMMIT=7699959
 ```
 
 Linux x86_64 (position-independent C, `-fPIC`, and `-Cg`):
