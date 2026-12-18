@@ -83,9 +83,11 @@ type
     errors: string;
     { the bytes read and written (the summary of --stats and --json) }
     inBytes, outBytes: Int64;
-    { the input's size when the files were ordered (0: not looked at), and
-      the threads it was given for its image streams and bands (Work) }
-    size: Int64;
+    { what the input weighs when the files are ordered (ScheduleJobs: its
+      size, or a .ppa's decoding time; 0: not looked at), and the threads
+      it was given for its image streams and bands (Work): its share of
+      the weight not yet started }
+    weight: Int64;
     threads: Integer;
     { the bands `a` cut its images into (--stats) }
     bands: Integer;
@@ -1055,8 +1057,9 @@ end;
 
 { The -th threads as tokens (PJA 0.9.6): a worker holds one while it runs
   a file, and a file may take more of those free when it starts, for its
-  image streams and bands: as many as its share of the bytes not yet
-  started is of -th, at least one. The largest files go first
+  image streams and bands: as many as its share of the weight not yet
+  started (ScheduleJobs: the bytes to compress, the time to decode) is of
+  -th, at least one. The largest files go first
   (ScheduleJobs) and the last ones take what the others left: a large file
   is no longer left alone on one thread at the end. Threads change no
   output. With one worker, the file takes every thread. }
@@ -1064,7 +1067,7 @@ var
   tokLock: TRTLCriticalSection;
   tokFree: Integer;          { tokens no worker holds }
   tokWake: PRTLEvent;        { set when tokens come back }
-  restBytes: Int64;          { the sizes of the files not yet started }
+  restWeight: Int64;          { the weights of the files not yet started }
 
 { one token for this worker, waiting for one if none is free }
 procedure TokenTake;
@@ -1115,13 +1118,13 @@ begin
     k := nextJob;
     if k < Length(jobs) then begin
       Inc(nextJob);
-      sz := jobs[order[k]].size;
+      sz := jobs[order[k]].weight;
       { its share of what is left, in threads, rounded up }
-      if (restBytes > 0) and (sz > 0) then begin
-        w64 := (Int64(threads) * sz + restBytes - 1) div restBytes;
+      if (restWeight > 0) and (sz > 0) then begin
+        w64 := (Int64(threads) * sz + restWeight - 1) div restWeight;
         if w64 > threads then w64 := threads;
         want := Integer(w64);
-        restBytes := restBytes - sz;
+        restWeight := restWeight - sz;
       end else want := bandThreads;
       if want < 1 then want := 1;
       extra := want - 1;
@@ -1136,21 +1139,15 @@ begin
   until False;
 end;
 
-{ A .ppa's longest part: the longest of its codec stream's substreams (its
-  structure, an image band, a JPEG), each decoded on one thread, so the
-  least time the file can take whatever the threads. From the first bytes
-  of the file only (the header, the descriptor, the substream table); -1
-  when they do not hold it (stored, damaged, not a .ppa, a table past
-  them), and the file then goes by its size. Only the order changes. }
 { How long a .ppa takes to decode on threads threads, in about
   nanoseconds of one of today's cores, from its start alone (ppacodec's
   DecodeWork): the work in each of its models, at what each takes per byte
   (fitted on 224 files of the corpus at -1, -3 and -5, 18/12/2026: they
   follow it at r = 0.997). A file of many bands is its work over the
   threads; one band, or the bytes the structure keeps, take one thread,
-  however many there are. -1 if it is not a .ppa of the codec's (stored
-  files and others go by their size). }
-function DecodeCost(const name: string; threads: Integer): Int64;
+  however many there are. oneThread: all of it on one thread. -1 if it is not
+  a .ppa of the codec's (stored files and others go by their size). }
+function DecodeCost(const name: string; threads: Integer; out oneThread: Int64): Int64;
 const
   HEAD_BYTES = 64 * 1024;
   { per byte: a stream kept as bytes, the slow model, a JNG's JPEG (its
@@ -1158,7 +1155,7 @@ const
   NS_PER_BYTE: array[MODE_BYTES..MODE_ADAM] of Int64 = (800, 1050, 2750, 200, 90, 1400);
 var f: THandle; b: TBytes; n, pos, i: SizeInt; full, orig, path, total: Int64; w: TDecodeWork; m: Integer;
 begin
-  Result := -1;
+  Result := -1; oneThread := -1;
   f := FileOpen(name, fmOpenRead or fmShareDenyNone);
   if f = THandle(-1) then Exit;
   full := FileSeek(f, Int64(0), fsFromEnd);
@@ -1187,6 +1184,7 @@ begin
   if threads < 1 then threads := 1;
   if total div threads > path then path := total div threads;
   Result := NS_PER_BYTE[MODE_BYTES] * w.work[MODE_BYTES] + path;
+  oneThread := NS_PER_BYTE[MODE_BYTES] * w.work[MODE_BYTES] + total;
 end;
 
 { With several workers the files that take longest go first, so that no
@@ -1199,7 +1197,7 @@ end;
   out in the order of the inputs (nextPrint), and with one worker nothing
   changes. }
 procedure ScheduleJobs(workers: Integer);
-var i, j, t: Integer; size, key: array of Int64; sr: TSearchRec;
+var i, j, t: Integer; size, key: array of Int64; sr: TSearchRec; oneThread: Int64;
 
   function First(a, c: Integer): Boolean;
   begin
@@ -1209,21 +1207,21 @@ var i, j, t: Integer; size, key: array of Int64; sr: TSearchRec;
 begin
   order := nil; size := nil; key := nil;
   SetLength(order, Length(jobs)); SetLength(size, Length(jobs)); SetLength(key, Length(jobs));
-  restBytes := 0;
+  restWeight := 0;
   for i := 0 to High(jobs) do begin
     order[i] := i; size[i] := 0;
     if (workers > 1) and (FindFirst(jobs[i].name, faAnyFile, sr) = 0) then begin
       size[i] := sr.Size; FindClose(sr);
     end;
     if size[i] < 0 then size[i] := 0;
-    key[i] := size[i];
+    key[i] := size[i]; oneThread := size[i];
     if (workers > 1) and (command in [cmExtract, cmTest]) then begin
-      key[i] := DecodeCost(jobs[i].name, workers);
-      if key[i] < 0 then key[i] := size[i];
+      key[i] := DecodeCost(jobs[i].name, workers, oneThread);
+      if key[i] < 0 then begin key[i] := size[i]; oneThread := size[i]; end;
     end;
-    jobs[i].size := size[i];
+    jobs[i].weight := oneThread;
     jobs[i].threads := bandThreads;
-    restBytes := restBytes + size[i];
+    restWeight := restWeight + oneThread;
   end;
   { stable insertion sort, longest first: the same order every run }
   for i := 1 to High(order) do begin
