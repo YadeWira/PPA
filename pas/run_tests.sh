@@ -159,6 +159,10 @@ echo "== layer 5: the model (every image coded and decoded back)"
 PPA_NOC=1 "$OUT/measure_model" "$PPA/tests/png" | tail -1 > "$OUT/model_pas.txt"
 [ "$(sed 's/, [0-9.]* s,/,/' "$OUT/model_c.txt")" = "$(sed 's/, [0-9.]* s,/,/' "$OUT/model_pas.txt")" ] \
   || { echo "FAIL: the C and Pascal pixel loops give different streams"; cat "$OUT/model_pas.txt"; exit 1; }
+# and its SSE2 copy the same as its SSE4.1 one (x86-64, where the processor has it)
+PPA_NOSSE41=1 "$OUT/measure_model" "$PPA/tests/png" | tail -1 > "$OUT/model_sse2.txt"
+[ "$(sed 's/, [0-9.]* s,/,/' "$OUT/model_c.txt")" = "$(sed 's/, [0-9.]* s,/,/' "$OUT/model_sse2.txt")" ] \
+  || { echo "FAIL: the SSE2 and SSE4.1 pixel loops give different streams"; cat "$OUT/model_sse2.txt"; exit 1; }
 # the fast model (ppafast): every 8-bit image back, the same streams from C and Pascal
 "$OUT/measure_fast" "$PPA/tests/png" | tail -1 | tee "$OUT/fast_c.txt"
 PPA_NOC=1 "$OUT/measure_fast" "$PPA/tests/png" | tail -1 > "$OUT/fast_pas.txt"
@@ -178,6 +182,9 @@ grep -q '^11 images:.* 0 failures' "$OUT/adam_c.txt" || { echo "FAIL: the Adam7 
 PPA_NOC=1 "$OUT/measure_model" "$PPA/tests/adam7" -a | tail -1 > "$OUT/adam_pas.txt"
 [ "$(sed 's/, [0-9.]* s,/,/' "$OUT/adam_c.txt")" = "$(sed 's/, [0-9.]* s,/,/' "$OUT/adam_pas.txt")" ] \
   || { echo "FAIL: the C and Pascal Adam7 models give different streams"; cat "$OUT/adam_pas.txt"; exit 1; }
+PPA_NOSSE41=1 "$OUT/measure_model" "$PPA/tests/adam7" -a | tail -1 > "$OUT/adam_sse2.txt"
+[ "$(sed 's/, [0-9.]* s,/,/' "$OUT/adam_c.txt")" = "$(sed 's/, [0-9.]* s,/,/' "$OUT/adam_sse2.txt")" ] \
+  || { echo "FAIL: the SSE2 and SSE4.1 Adam7 models give different streams"; cat "$OUT/adam_sse2.txt"; exit 1; }
 
 echo "== layer 6: the codec (every file compressed, verified, decompressed)"
 "$OUT/test_codec" "$PPA/tests/png" 14 | tail -1

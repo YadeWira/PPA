@@ -211,6 +211,8 @@ echo "== layers 4 and 5"
 cat "$OUT/model.txt"
 PPA_NOC=1 "$OUT/measure_model$EXE" tests/png | sed 's/, [0-9.]* s,/,/' > "$OUT/model_pas.txt"
 cmp -s "$OUT/model.txt" "$OUT/model_pas.txt" || { echo "FAIL: the C and Pascal pixel loops differ"; cat "$OUT/model_pas.txt"; exit 1; }
+PPA_NOSSE41=1 "$OUT/measure_model$EXE" tests/png | sed 's/, [0-9.]* s,/,/' > "$OUT/model_sse2.txt"
+cmp -s "$OUT/model.txt" "$OUT/model_sse2.txt" || { echo "FAIL: the SSE2 and SSE4.1 pixel loops differ"; cat "$OUT/model_sse2.txt"; exit 1; }
 "$OUT/measure_fast$EXE" tests/png | sed 's/, encode .*, \([0-9]* failures\)/, \1/' > "$OUT/fast.txt"
 cat "$OUT/fast.txt"
 PPA_NOC=1 "$OUT/measure_fast$EXE" tests/png | sed 's/, encode .*, \([0-9]* failures\)/, \1/' > "$OUT/fast_pas.txt"

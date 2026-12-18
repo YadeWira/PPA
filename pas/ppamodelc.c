@@ -136,7 +136,11 @@ static intptr_t cv_near(const rowargs_t *a, int dx, int dy, int p, intptr_t X, i
   return -1;
 }
 
-void ppam_row(rowargs_t *a) {
+/* The line's loop, compiled twice on x86-64 (ppam_row below): SSE2's, and
+   SSE4.1's where the processor has it (one instruction for the mixer's
+   32-bit products, which SSE2 makes of four; the slow model decodes about
+   8% faster). Integer arithmetic only: both give the same bits. */
+static inline __attribute__((always_inline)) void row_k(rowargs_t *a) {
   uint8_t *row = a->row;
   const uint8_t *prior = a->prior;
   const intptr_t rb = a->rb, bpp = a->bpp;
@@ -592,6 +596,35 @@ void ppam_row(rowargs_t *a) {
   if (!enc) *a->x = x;
   *a->pos = pos;
 }
+
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <cpuid.h>
+static void row_base(rowargs_t *a) { row_k(a); }
+__attribute__((target("sse4.1"))) static void row_sse41(rowargs_t *a) { row_k(a); }
+/* -1 not yet asked; then whether row_sse41 runs (cpuid's leaf 1, ecx bit
+   19), unless ppam_set_simd(0) said not (PPA_NOSSE41=1: the tests run
+   both). Set the same by any thread: no lock needed. */
+static volatile int use_sse41 = -1;
+static int cpu_sse41(void) {
+  unsigned ea, eb, ec, ed;
+  if (!__get_cpuid(1, &ea, &eb, &ec, &ed)) return 0;
+  return (ec >> 19) & 1;
+}
+void ppam_row(rowargs_t *a) {
+  int u = use_sse41;
+  if (u < 0) { u = cpu_sse41(); use_sse41 = u; }
+  if (u) row_sse41(a); else row_base(a);
+}
+void ppam_set_simd(intptr_t allow) { use_sse41 = allow ? cpu_sse41() : 0; }
+const char *ppam_simd(void) {
+  if (use_sse41 < 0) use_sse41 = cpu_sse41();
+  return use_sse41 ? "sse4.1" : "";
+}
+#else
+void ppam_row(rowargs_t *a) { row_k(a); }
+void ppam_set_simd(intptr_t allow) { (void)allow; }
+const char *ppam_simd(void) { return ""; }
+#endif
 
 /* ---- ppamodel's byte model (TByteModel, CodeBytes), bit for bit what its
    Pascal reference does: the bytes kept as bytes (the structure, the

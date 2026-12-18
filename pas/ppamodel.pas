@@ -58,6 +58,8 @@ procedure CodeImageBand(var px: TPixels; firstRow, rows: SizeInt; enc: PArithEnc
 procedure CodeImageAdam(var px: TPixels; enc: PArithEncoder; dec: PArithDecoder);
 { Whether CodeImageAdam takes the image: Adam7, samples of 8 or 16 bits }
 function AdamFits(const px: TPixels): Boolean;
+{ the SSE4.1 copy of the slow model's loop in use ('sse4.1'), or '' }
+function ModelSimd: string;
 
 type
   { The model of plain bytes (a file's chunks, streams kept as bytes):
@@ -198,6 +200,10 @@ type
   end;
 
 procedure ppam_row(var a: TRowArgs); cdecl; external name 'ppam_row';
+{ ppamodelc.c's SSE4.1 copy of ppam_row (x86-64): whether it runs (0: not;
+  1: where the processor has it), and its name ('sse4.1' or '') }
+procedure ppam_set_simd(allow: SizeInt); cdecl; external name 'ppam_set_simd';
+function ppam_simd: PAnsiChar; cdecl; external name 'ppam_simd';
 
 type
   { ppamodelc.c's bytesargs_t: CodeBytes in C }
@@ -1090,6 +1096,11 @@ begin
   end;
 end;
 
+function ModelSimd: string;
+begin
+  Result := StrPas(ppam_simd);
+end;
+
 procedure InitAdamPassOf;
 var i, x, y: Integer;
 begin
@@ -1102,6 +1113,7 @@ end;
 initialization
   InitAdamPassOf;
   UseC := GetEnvironmentVariable('PPA_NOC') <> '1';
+  if GetEnvironmentVariable('PPA_NOSSE41') = '1' then ppam_set_simd(0);
   InitCriticalSection(PoolLock);
 finalization
   PoolFree := nil;

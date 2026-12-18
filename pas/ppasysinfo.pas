@@ -112,6 +112,7 @@ end;
 function CSimd: string;
 begin
   Result := StrPas(ppasys_simd);
+  if ModelSimd <> '' then Result := Result + ', ' + ModelSimd + ' (the slow model)';
 end;
 
 {$ifdef CPUX86_64}
