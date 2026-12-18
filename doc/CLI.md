@@ -183,8 +183,8 @@ again, and `pas/run_tests.sh` fails while it is not current.
 ### `ppa --version`
 
 ```
-ppa 0.7.3
-stream_version: 6
+ppa 0.8.0
+stream_version: 7
 format_version: 1
 commit: 5dee99a
 built: 2026/11/16

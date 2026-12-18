@@ -23,18 +23,25 @@ and the BLAKE3 hash stored in the `.ppa`.
 
 The formats freeze at 0.9.0; until then a release may write a newer
 format, but every `.ppa` and 7-Zip archive a published release wrote opens
-in every later one ([doc/STABILITY.md](doc/STABILITY.md)). PPA belongs to
-a family of recompressors that share its byte-for-byte rule:
+in every later one ([doc/STABILITY.md](doc/STABILITY.md)).
+
+PPA belongs to a family of recompressors that share that rule: the original
+comes back byte for byte, and nothing is written unless it verified.
 
 | Sibling | Formats | Successor of |
 |---|---|---|
+| [PJA](https://github.com/YadeWira/PJA) | JPEG, JPEG-LS and JPEG 2000 | [packJPG](https://github.com/YadeWira/packJPG) |
 | [PMPA](https://github.com/YadeWira/PMPA) | MPEG audio (MP1, MP2, MP3) | [packMP3](https://github.com/YadeWira/packMP3), [packMP2](https://github.com/YadeWira/packMP2) |
 | [PRA](https://github.com/YadeWira/PRA) | raster images (PNM, BMP, TIFF, PSD, HDR, ...) | [packPNM](https://github.com/packjpg/packPNM) |
+| **PPA** | the PNG family (PNG, APNG, MNG, JNG) | [packPNG](https://github.com/YadeWira/packPNG) |
 | [PAIA](https://github.com/YadeWira/PAIA) | animated images (GIF, WebP, FLI/FLC, ANI, ...) | (new) |
 | [POA](https://github.com/YadeWira/POA) | Ogg (Vorbis, Opus, FLAC, Speex, Theora) | (new) |
 | [PDA](https://github.com/YadeWira/PDA) | documents (PDF, Office, OpenDocument, EPUB, CHM, ...) | (new) |
-| [PJA](https://github.com/YadeWira/PJA) | JPEG, JPEG-LS and JPEG 2000 | [packJPG](https://github.com/YadeWira/packJPG) |
-| **PPA** | the PNG family (PNG, APNG, MNG, JNG) | [packPNG](https://github.com/YadeWira/packPNG) |
+| [PZA](https://github.com/YadeWira/PZA) | deflate streams: zip, gzip, zlib | packZIP |
+
+| Cousin | What it does | Why a cousin |
+|---|---|---|
+| [PLZO](https://github.com/YadeWira/plzo) | LZO: a compressor (LZO1X) and a recompressor of LZO streams (lzop, kernels and initramfs, squashfs, ...) | a clean-room LZO, byte for byte with LZO 2.10; not a pack* successor |
 
 ## What it handles
 
@@ -56,17 +63,15 @@ a family of recompressors that share its byte-for-byte rule:
   given back as they are, what can be recompressed recompressed.
 
 An image whose pixels and recipe would not take less than its deflate
-stream (noise, a few colours) goes through as bytes, and so does anything
-else; `ppa info` says what PPA does with a file ([details][wHandles]).
+stream goes through as bytes, as anything else; `ppa info` says why
+([details][wHandles]).
 
 ## Install
 
-Download the command for your platform from the [latest release][relLink]:
-Linux (x86-64, x86, arm64; glibc 2.34 or later: Debian 12, Ubuntu 22.04,
-RHEL 9 and newer), macOS (Apple silicon) or Windows (x64, and x86 from XP
-on). Each build is tested by CI on its own platform, and a `.ppa` made on
-one opens on any other ([installing][wInstall], [platforms][wPlat],
-[the manual](doc/CLI.md)).
+From the [latest release][relLink]: Linux (x86-64, x86, arm64; glibc 2.34
+or later), macOS (Apple silicon) or Windows (x64, and x86 from XP on); a
+`.ppa` made on one opens on any other ([installing][wInstall],
+[platforms][wPlat], [the manual](doc/CLI.md)).
 
 ```sh
 ppa a *.png --output-dir=packed   # compress many
@@ -138,23 +143,22 @@ refusal of what it does not understand. It does not repair a damaged
 ## Against archivers
 
 One archive per set, 8 threads, every file extracted and compared; size,
-then the best of three times to write / extract (7-Zip + PPA on
-16/11/2026, the rest on 13/11/2026). 7-Zip 25.01 with PPA 0.5.0's plugin,
-`-m0=PPA -m1=LZMA2`; zpaq-std 2.9.0 `-m5`, with `-sa` (`ppa1`) and without;
+then the best time to write / extract (7-Zip + PPA on 17/12/2026, the rest
+on 13/11/2026). 7-Zip 25.01 with PPA 0.8.0's plugin, `-m0=PPA -m1=LZMA2`; zpaq-std 2.9.0 `-m5`, with `-sa` (`ppa1`) and without;
 [Aqueous](https://github.com/lifthrasiir/aqueous) 0.0.20261101 at its
 default level and 7-Zip alone (`-mx=9`) for reference.
 
 | set | 7-Zip + PPA | zpaq-std -sa -m5 | zpaq-std -m5 | Aqueous | 7-Zip |
 |---|---|---|---|---|---|
-| corpus (70) | **41.98%**, 61.5 / 27.7 s | 83.33%, 63.3 / 61.6 s | 83.26%, 119.2 / 123.4 s | 94.18%, 2.0 / 0.3 s | 84.36%, 3.1 / 0.5 s |
-| photos (20) | **60.51%**, 5.8 / 2.3 s | 66.17%, 15.7 / 13.3 s | 96.31%, 170.2 / 168.9 s | 81.42%, 1.2 / 0.4 s | 99.11%, 3.6 / 1.0 s |
-| generated (75) | **25.71%**, 17.3 / 7.3 s | 60.43%, 7.4 / 6.8 s | 69.53%, 46.5 / 45.1 s | 52.27%, 0.9 / 0.2 s | 70.69%, 1.1 / 0.2 s |
+| corpus (70) | **40.75%**, 76.9 / 34.8 s | 83.33%, 63.3 / 61.6 s | 83.26%, 119.2 / 123.4 s | 94.18%, 2.0 / 0.3 s | 84.36%, 3.1 / 0.5 s |
+| photos (20) | **58.76%**, 13.9 / 6.7 s | 66.17%, 15.7 / 13.3 s | 96.31%, 170.2 / 168.9 s | 81.42%, 1.2 / 0.4 s | 99.11%, 3.6 / 1.0 s |
+| generated (75) | **24.22%**, 18.1 / 7.9 s | 60.43%, 7.4 / 6.8 s | 69.53%, 46.5 / 45.1 s | 52.27%, 0.9 / 0.2 s | 70.69%, 1.1 / 0.2 s |
 
 7-Zip + PPA is the smallest on every set, by far where files repeat an
 image: in one solid block LZMA2 finds the repeats PPA alone cannot.
 zpaq-std's `-sa` takes 30 points off the photos and makes `-m5` ten times
 faster on them, but leaves the corpus as it was (`ppa1`'s 7 MiB cap).
-Aqueous is much faster but leaves 1.3 to 2.2 times as much.
+Aqueous is much faster but leaves 1.4 to 2.3 times as much.
 
 ## In 7-Zip and zpaq-std
 
@@ -192,24 +196,19 @@ zpaq-std a images.zpaq images/ -sa -m5     # -sa:ppa for ppa1 alone; -rcmd for w
 ppa report image.png -o report.txt   # what happened, on which machine
 ```
 
-It writes a plain-text report (PPA's build, the system, the command line,
-and the file's size, hash and structure, but no pixels, no metadata
-contents and no folder names) and prints a link that opens a [new
-issue][issues] with it filled in. `--with-file` puts a copy of the file
-beside it, to attach if you choose to ([details][wBugs],
-[doc/CLI.md](doc/CLI.md#checking-and-reporting)). A bug ends a run with
-exit status 3; `ppa selftest` checks a build on the samples inside it.
+A plain-text report (PPA's build, the system, the command line, the
+file's size, hash and structure; no pixels, metadata contents or folder
+names) and a link that opens a [new issue][issues] with it filled in;
+`--with-file` puts a copy of the file beside it ([details][wBugs],
+[doc/CLI.md](doc/CLI.md#checking-and-reporting)). A bug exits with 3.
 
 ## More
 
-The [wiki][wiki] has the rest: [benchmarks][wComp], [the library and
-7-Zip plugin][wLib], the [zpaq-std plugin][wPlugin], [building and
-testing][wBuild], [how it works][wHow], the [source layout][wLayout],
-[FreePascal pitfalls][wFpc] and the [release history][wRel]. The codec's
-full notes are in [doc/CODEC.md](doc/CODEC.md), the file format in
-[doc/FORMAT.md](doc/FORMAT.md), what does not change in
-[doc/STABILITY.md](doc/STABILITY.md), the library in
-[doc/LIBRARY.md](doc/LIBRARY.md).
+The [wiki][wiki]: [benchmarks][wComp], [the library and 7-Zip
+plugin][wLib], the [zpaq-std plugin][wPlugin], [building][wBuild], [how it
+works][wHow], the [source layout][wLayout], [FreePascal pitfalls][wFpc],
+[releases][wRel]. In doc/: [CODEC.md](doc/CODEC.md), [FORMAT.md](doc/FORMAT.md),
+[STABILITY.md](doc/STABILITY.md), [LIBRARY.md](doc/LIBRARY.md).
 
 ## Building
 
