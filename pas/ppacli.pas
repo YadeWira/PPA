@@ -1089,6 +1089,22 @@ begin
   RTLEventSetEvent(tokWake);
 end;
 
+{ a file's bands take tokens the others gave back, one at a time, while it
+  has bands left (ppathreads.ParallelForGrow), but not one a file not yet
+  started waits for: only when every file has started }
+function TokenTryTake: Boolean;
+begin
+  EnterCriticalSection(tokLock);
+  Result := (tokFree > 0) and (nextJob >= Length(jobs));
+  if Result then Dec(tokFree);
+  LeaveCriticalSection(tokLock);
+end;
+
+procedure TokenGiveOne;
+begin
+  TokenGive(1);
+end;
+
 { takes the next input until none is left }
 procedure Work;
 var k: LongInt; want, extra: Integer; sz, w64: Int64;
@@ -1120,16 +1136,72 @@ begin
   until False;
 end;
 
-{ With several workers the largest files go first (by the size of the
-  input), so that no big file is left for the end while the other threads
-  wait. A file that cannot be read counts as 0 and goes last. The lines
-  still come out in the order of the inputs (nextPrint), and with one
-  worker nothing changes. }
-procedure ScheduleJobs(workers: Integer);
-var i, j, t: Integer; size: array of Int64; sr: TSearchRec;
+{ A .ppa's longest part: the longest of its codec stream's substreams (its
+  structure, an image band, a JPEG), each decoded on one thread, so the
+  least time the file can take whatever the threads. From the first bytes
+  of the file only (the header, the descriptor, the substream table); -1
+  when they do not hold it (stored, damaged, not a .ppa, a table past
+  them), and the file then goes by its size. Only the order changes. }
+function LongestPart(const name: string): Int64;
+const HEAD = 64 * 1024;
+var f: THandle; b: array of Byte; n, pos: SizeInt; nSubs, i, len: Int64;
+
+  function GetVar(out v: Int64): Boolean;
+  var x: Byte; shift: Integer;
+  begin
+    v := 0; shift := 0;
+    repeat
+      if (pos >= n) or (shift > 56) then Exit(False);
+      x := b[pos]; Inc(pos);
+      v := v or (Int64(x and 127) shl shift);
+      Inc(shift, 7);
+    until x < 128;
+    Result := v >= 0;
+  end;
+
 begin
-  order := nil; size := nil;
-  SetLength(order, Length(jobs)); SetLength(size, Length(jobs));
+  Result := -1;
+  f := FileOpen(name, fmOpenRead or fmShareDenyNone);
+  if f = THandle(-1) then Exit;
+  b := nil;
+  SetLength(b, HEAD);
+  n := FileRead(f, b[0], HEAD);
+  FileClose(f);
+  { "PPA\x01", version 1, not stored; the descriptor: 29 bytes and the
+    extension (FORMAT.md) }
+  if (n < 38) or (b[0] <> Ord('P')) or (b[1] <> Ord('P')) or (b[2] <> Ord('A')) or (b[3] <> 1) or
+     (b[4] <> 1) or (b[5] and 1 <> 0) then Exit;
+  pos := 8 + 8 + 16;
+  pos := pos + 1 + b[pos] + 4;
+  { the codec stream: its version, the substreams' count and lengths }
+  Inc(pos);
+  if not GetVar(nSubs) or (nSubs < 1) then Exit;
+  Result := 0;
+  for i := 1 to nSubs do begin
+    if not GetVar(len) then Exit(-1);
+    if len > Result then Result := len;
+  end;
+end;
+
+{ With several workers the files that take longest go first, so that no
+  big file is left for the end while the other threads wait: by the size
+  of the input, and a .ppa (x, t) by its longest part (LongestPart: a one-
+  band image of the slow model takes longer than a larger file of many
+  small bands, which take more threads as others end), then by its size. A
+  file that cannot be read counts as 0 and goes last. The lines still come
+  out in the order of the inputs (nextPrint), and with one worker nothing
+  changes. }
+procedure ScheduleJobs(workers: Integer);
+var i, j, t: Integer; size, key: array of Int64; sr: TSearchRec;
+
+  function First(a, c: Integer): Boolean;
+  begin
+    if key[a] <> key[c] then Result := key[a] > key[c] else Result := size[a] > size[c];
+  end;
+
+begin
+  order := nil; size := nil; key := nil;
+  SetLength(order, Length(jobs)); SetLength(size, Length(jobs)); SetLength(key, Length(jobs));
   restBytes := 0;
   for i := 0 to High(jobs) do begin
     order[i] := i; size[i] := 0;
@@ -1137,14 +1209,19 @@ begin
       size[i] := sr.Size; FindClose(sr);
     end;
     if size[i] < 0 then size[i] := 0;
+    key[i] := size[i];
+    if (workers > 1) and (command in [cmExtract, cmTest]) then begin
+      key[i] := LongestPart(jobs[i].name);
+      if key[i] < 0 then key[i] := size[i];
+    end;
     jobs[i].size := size[i];
     jobs[i].threads := bandThreads;
     restBytes := restBytes + size[i];
   end;
-  { stable insertion sort, largest first: the same order every run }
+  { stable insertion sort, longest first: the same order every run }
   for i := 1 to High(order) do begin
     t := order[i]; j := i - 1;
-    while (j >= 0) and (size[order[j]] < size[t]) do begin order[j + 1] := order[j]; Dec(j); end;
+    while (j >= 0) and First(t, order[j]) do begin order[j + 1] := order[j]; Dec(j); end;
     order[j + 1] := t;
   end;
 end;
@@ -1315,6 +1392,8 @@ begin
   InitCriticalSection(tokLock);
   tokWake := RTLEventCreate;
   tokFree := threads;
+  ppathreads.GrowTake := @TokenTryTake;
+  ppathreads.GrowGive := @TokenGiveOne;
   { the writes beside the work: when each is flushed, and --stats does not
     time them }
   if (command in [cmCompress, cmExtract]) and SyncToDisk and not dryRun and not stats and

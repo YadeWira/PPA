@@ -725,7 +725,7 @@ begin
   subs := nil; SetLength(subs, nJobs);
   stats.bands := nJobs;
   StageEnter(stEncode);
-  ParallelFor(nJobs, BandThreads(threads), @CodeBand);
+  ParallelForGrow(nJobs, BandThreads(threads), BandThreads(High(Integer)), @CodeBand);
   coded := nil; SetLength(coded, Length(p.streams));
   for i := 0 to nJobs - 1 do Inc(coded[jobs[i].s], Length(subs[i]));
   { an image whose recipe is not kind 0 (version 3: zlib with flushes, or a
@@ -1154,7 +1154,7 @@ begin
   if BandsReverse then
     for i := nJobs - 1 downto 0 do DecodeBand(i)
   else
-    ParallelFor(nJobs, BandThreads(threads), @DecodeBand);
+    ParallelForGrow(nJobs, BandThreads(threads), BandThreads(High(Integer)), @DecodeBand);
   for i := 0 to nJobs - 1 do
     if bandBad[i] then Exit(Bad('image band damaged'));
   if stages then StageEnter(stRebuild);
