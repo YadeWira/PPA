@@ -225,6 +225,8 @@ const
 
 function ppaz_deflate(var s: TZDeflate): SizeInt; cdecl; external name 'ppaz_deflate';
 procedure ppaz_preinsert(var s: TZDeflate; from, upTo: SizeInt); cdecl; external name 'ppaz_preinsert';
+function ppaz_merge(sl, sv: PWord; cnt: SizeInt; dl, dv: PWord; lf, df: PInteger; lengthCode, distCode: PByte;
+  room: SizeInt; var pos, iterStart: SizeInt): SizeInt; cdecl; external name 'ppaz_merge';
 
 const
   MIN_MATCH = 3;
@@ -1159,8 +1161,7 @@ var
     end;
   var
     segs: array of TSeg;
-    nSeg, segLen, segRoom, k, i, j, pos, iterStart, t, total, piece, tl: SizeInt;
-    tlen, tval: Integer;
+    nSeg, segLen, segRoom, k, i, j, pos, iterStart, t, total, piece, tl, got: SizeInt;
     from, upTo: array of SizeInt;
     toks: PWord;                    { every segment's tokens: lengths, then values }
     ok: Boolean;
@@ -1277,27 +1278,23 @@ var
       { TallyLit and TallyDist inlined (nothing to compare with): a token a
         step, the blocks' frequencies counted, a block ended where its
         symbols are full }
-      pos := 0; t := 0;
-      for k := 0 to nSeg - 1 do
-        for piece := segs[k].tokBase + from[k] to segs[k].tokBase + upTo[k] - 1 do begin
-          Inc(t);
-          tlen := toks[piece]; tval := toks[tl + piece];
-          z.tokLen[nTok] := tlen; z.tokVal[nTok] := tval; Inc(nTok);
-          if tlen = 0 then begin
-            Inc(ltree.freq[tval]);
-            Inc(pos); iterStart := pos;
-          end else begin
-            Inc(ltree.freq[LengthCode[tlen - MIN_MATCH] + LITERALS + 1]);
-            Inc(dtree.freq[DistCode[tval - 1]]);
-            iterStart := pos + 1; Inc(pos, tlen);
-          end;
-          Inc(symNext);
+      pos := 0; t := 0; iterStart := 0;
+      for k := 0 to nSeg - 1 do begin
+        piece := segs[k].tokBase + from[k];
+        while piece < segs[k].tokBase + upTo[k] do begin
+          { up to the block's end, in C (ppaz_merge): the same as a token a
+            step, its frequencies counted }
+          got := ppaz_merge(@toks[piece], @toks[tl + piece], segs[k].tokBase + upTo[k] - piece,
+                            @z.tokLen[nTok], @z.tokVal[nTok], @ltree.freq[0], @dtree.freq[0],
+                            @LengthCode[0], @DistCode[0], symEnd - symNext, pos, iterStart);
+          Inc(piece, got); Inc(t, got); Inc(nTok, got); Inc(symNext, got);
           { the literal deflate_slow emits after its loop ends no block }
           if (symNext = symEnd) and not ((t = total) and (segs[nSeg - 1].endLit <> 0)) then begin
             strstart := pos; winBase := Slided(iterStart);
             FlushBlock(False);
           end;
         end;
+      end;
     finally
       FreeMem(toks);
     end;

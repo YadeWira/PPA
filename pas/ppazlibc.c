@@ -450,3 +450,23 @@ void ppaz_preinsert(zdeflate_t *s, intptr_t from, intptr_t to) {
   for (intptr_t str = from; str < to; str++)
     if (str + MIN_MATCH <= s->n) zd_insert(s, str, k1, h16);
 }
+
+/* ParallelSlow's merge (ppazlib.pas): up to room of a segment's cnt tokens
+   copied in order to the stream's, the block's frequencies counted, pos
+   (the input's position after each) and iterStart (where deflate_slow's
+   loop was at it: a literal's end, a match's start plus one) kept; how
+   many it took. The caller ends a block where room ran out */
+intptr_t ppaz_merge(const uint16_t *sl, const uint16_t *sv, intptr_t cnt, uint16_t *dl, uint16_t *dv,
+                    int32_t *lf, int32_t *df, const uint8_t *lengthCode, const uint8_t *distCode,
+                    intptr_t room, intptr_t *pos, intptr_t *iterStart) {
+  const intptr_t k = cnt < room ? cnt : room;
+  intptr_t p = *pos, it = *iterStart;
+  for (intptr_t i = 0; i < k; i++) {
+    const unsigned len = sl[i], val = sv[i];
+    dl[i] = (uint16_t)len; dv[i] = (uint16_t)val;
+    if (len == 0) { lf[val]++; p++; it = p; }
+    else { lf[lengthCode[len - MIN_MATCH] + 257]++; df[distCode[val - 1]]++; it = p + 1; p += len; }
+  }
+  *pos = p; *iterStart = it;
+  return k;
+}

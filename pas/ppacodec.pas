@@ -1255,7 +1255,7 @@ begin
   for s := 0 to nStreams - 1 do
     if modes[s] in IMAGE_MODES then begin
       pxs[s].tail := pxTails[s];
-      plains[s] := Refilter(pxs[s]);
+      plains[s] := Refilter(pxs[s], threads);
       pxs[s] := Default(TPixels);
     end;
   { then each image's deflate stream, zlib's choices written: independent,
