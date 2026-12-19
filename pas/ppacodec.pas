@@ -112,6 +112,15 @@ const
     'static model', 'Adam7 model');
 
 type
+  { the zpaq-std plugin's check that ppa2's ZPAQL decodes a JPEG's PJA
+    stream (pjazpaqlargs), which ppacodec does not link }
+  TJpegZpaqlTakes = function(const stream: TBytes): Boolean;
+
+var
+  { set once by the plugin as it loads; nil: no JPEG for ppa2 }
+  JpegZpaqlTakes: TJpegZpaqlTakes = nil;
+
+type
   TCodecStats = record
     images, imageBytes: Integer;      { image streams kept as images, and their bytes }
     rawStreams, rawBytes: Integer;    { image streams kept as bytes }
@@ -133,10 +142,13 @@ type
   needs a newer one goes as bytes. ppa1 (the zpaq-std plugin) passes 2: its
   ZPAQL decodes version 2 only. level: LEVEL_FASTEST to LEVEL_MAX, how the
   model of an image is chosen when model is -1 (a parameter too, for the
-  library's threads). }
+  library's threads). jpegZpaql: a JNG's JPEG as the zpaq-std plugin's
+  ppa2 decodes it (PJA's version 7 stream of its model 0, no parts, and
+  only when JpegZpaqlTakes, which the plugin sets, takes it), else as
+  bytes; False: PJA's stream as the ppa command writes it. }
 function Compress(const data: TBytes; out stream: TBytes; out why: string;
   out stats: TCodecStats; verify: Boolean = True; threads: Integer = 1; model: Integer = -1;
-  maxVersion: Integer = STREAM_VERSION; level: Integer = LEVEL_DEFAULT): Boolean;
+  maxVersion: Integer = STREAM_VERSION; level: Integer = LEVEL_DEFAULT; jpegZpaql: Boolean = False): Boolean;
 { stream -> data; maxOut caps the file. False (with why) on any damage.
   threads: the bands decoded and the deflate streams rebuilt on as many. }
 function Decompress(const stream: TBytes; maxOut: Int64; out data: TBytes; out why: string;
@@ -391,6 +403,27 @@ begin
   Result := True;
 end;
 
+{ PlanJpeg for the zpaq-std plugin's ppa2: PJA's version 7 stream with no
+  parts (pjacodec.Compress verifies it), of its model 0 (the one huff.zl's
+  decoder reads), smaller than the JPEG and decoded by ppa2's ZPAQL
+  (JpegZpaqlTakes: 8 bits, Huffman, its scans and memory) }
+function PlanJpegZpaql(const p: TPng; s: SizeInt; threads: Integer; out plan: TStreamPlan): Boolean;
+var r: TCodecResult;
+begin
+  Result := False;
+  plan := Default(TStreamPlan);
+  plan.mode := MODE_BYTES;
+  if not (p.streams[s].kind in [skJdat, skJdaa]) or (Length(p.streams[s].data) = 0) or
+     (JpegZpaqlTakes = nil) then Exit;
+  r := pjacodec.Compress(p.streams[s].data, plan.jpeg, True, threads, False, False, True);
+  if not r.Ok or (Length(plan.jpeg) < 2) or (plan.jpeg[1] <> 0) or
+     (Length(plan.jpeg) >= Length(p.streams[s].data)) or not JpegZpaqlTakes(plan.jpeg) then begin
+    plan.jpeg := nil; Exit;
+  end;
+  plan.mode := MODE_JPEG;
+  Result := True;
+end;
+
 { Which model an image of 8-bit samples takes: the three code a sample of
   it (the lines in the middle, SAMPLE_BYTES of them, or all of it when
   small). The static one, the quickest by far to decompress, unless it is
@@ -517,7 +550,8 @@ type
   PKnownStreams = ^TKnownStreams;
 
 function CompressRaw(const data: TBytes; out stream: TBytes; out why: string;
-  out stats: TCodecStats; threads, model, maxVersion, level: Integer; out known: TKnownStreams): Boolean;
+  out stats: TCodecStats; threads, model, maxVersion, level: Integer; jpegZpaql: Boolean;
+  out known: TKnownStreams): Boolean;
 var
   p: TPng; r: TPngResult; w: TWriter; meta: TBytes;
   plans: array of TStreamPlan;
@@ -531,8 +565,14 @@ var
 
   procedure PlanOne(k: SizeInt);
   begin
-    if p.streams[k].kind in [skJdat, skJdaa] then PlanJpeg(p, k, 1, plans[k])
-    else PlanImage(p, k, model, maxVersion, planThreads, level, plans[k]);
+    if p.streams[k].kind in [skJdat, skJdaa] then begin
+      if jpegZpaql then PlanJpegZpaql(p, k, 1, plans[k]) else PlanJpeg(p, k, 1, plans[k]);
+    end else begin
+      PlanImage(p, k, model, maxVersion, planThreads, level, plans[k]);
+      { ppa2: what the static model does not take (a JNG's alpha of 1, 2, 4
+        or 16 bits) as bytes, the one other mode its ZPAQL decodes }
+      if jpegZpaql and (plans[k].mode <> model) then plans[k] := Default(TStreamPlan);
+    end;
   end;
 
   procedure CodeBand(k: SizeInt);
@@ -854,7 +894,8 @@ function DecompressSafe(const stream: TBytes; maxOut: Int64; out data: TBytes; o
   threads: Integer; stages: Boolean; known: PKnownStreams; out failure: TDecodeFailure): Boolean; forward;
 
 function Compress(const data: TBytes; out stream: TBytes; out why: string;
-  out stats: TCodecStats; verify: Boolean; threads, model, maxVersion, level: Integer): Boolean;
+  out stats: TCodecStats; verify: Boolean; threads, model, maxVersion, level: Integer;
+  jpegZpaql: Boolean): Boolean;
 var back: TBytes; why2: string; was: TStage; known: TKnownStreams; fail: TDecodeFailure;
 begin
   why := '';
@@ -874,7 +915,7 @@ begin
   { the slow model's tables kept from band to band (ppamodel's pool) }
   ModelPoolHold;
   try
-  Result := CompressRaw(data, stream, why, stats, threads, model, maxVersion, level, known);
+  Result := CompressRaw(data, stream, why, stats, threads, model, maxVersion, level, jpegZpaql, known);
   if not Result or not verify then begin StageEnter(was); Exit; end;
   { The stream decompressed and compared with the file, whole. An image's
     deflate stream of a kind-0 recipe is not written again: what the decoder

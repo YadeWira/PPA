@@ -7,7 +7,7 @@ decompress on them. As PJA's pas/tests/probe_plugin.py.
                     [--dumps DIR] [--need-refusals] <dir or file> ...
 
 Checks:
-  - one codec, ppa1, at 0 and nothing past it; abi 1, levels 1..1; its
+  - ppa1 at 0, ppa2 at 1 (probe_ppa2.py checks it) and nothing past them; abi 1, levels 1..1; its
     library field starts with "ppa1: PPA stream v2, static model"; its
     ZPAQL given only with $3..$5 (data(ZS_DATA_ZPAQL_ARGS), config
     "comp 0 0 $3 $4 0 / hcomp halt / pcomp ppa1 ;"), the very text of
@@ -100,8 +100,8 @@ while True:
         break
     codecs.append(p.contents)
 names = [c.name.decode() for c in codecs]
-if names != ['ppa1']:
-    fail('codecs listed: %s, not [ppa1]' % names)
+if names != ['ppa1', 'ppa2']:
+    fail('codecs listed: %s, not [ppa1, ppa2] (ppa2: pas/tests/probe_ppa2.py)' % names)
 ppa = codecs[0]
 if C.addressof(lib.zpaqstd_codec_v1().contents) != C.addressof(ppa):
     fail('zpaqstd_codec_v1 is not ppa1')
@@ -372,5 +372,5 @@ for pm, ph, n, name in biggest[:5]:
 print('  refused: ' + ', '.join('%s %d' % kv for kv in sorted(refusals.items())))
 if need_refusals and (not refusals.get('image') or not refusals.get('jng')):
     fail('no palette / 16-bit or JNG file refused: the suite needs some')
-print('plugin: 1 codec, ppa1 (ZPAQL %d bytes of text); %d files taken, %d failures' % (len(cfg), tot_taken, fails))
+print('plugin: ppa1 and ppa2 listed; ppa1 (ZPAQL %d bytes of text); %d files taken, %d failures' % (len(cfg), tot_taken, fails))
 sys.exit(1 if fails else 0)

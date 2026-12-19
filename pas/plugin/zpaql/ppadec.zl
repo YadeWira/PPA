@@ -159,6 +159,8 @@ def main():
             if p < first:
                 error()
     mcheck(first, p - first)
+    if JNG:
+        p = jpegs(p)
     for s in range(nstreams):
         if H[stm + s * STREAMREC + 3] == MODE_STATIC:
             rebuild(s, p)

@@ -77,6 +77,7 @@ W_MAX = 524288
 E_STEP = 1069547520      # e^(-1/256) * 2^30, rounded
 MODEL_WORDS = 1315511
 LENIENT = 0              # the test main: image streams of other modes skipped, not error()
+JNG = 0                  # 1 in ppa2 (gen_ppadec.py): a JNG's JPEG through PJA's decoder
 
 SQ = array(4096)         # squash at x = -2048 .. 2047: 16-bit probabilities
 STR = array(4096)        # stretch of a 12-bit probability (two's complement)
@@ -685,8 +686,11 @@ def decodesub0(dst):
             error()
         H[st + 3] = mode
         if mode == MODE_JPEG:
-            # a JNG's JPEG through PJA's codec: not in this codec
-            if LENIENT == 0 or k < 2:
+            # a JNG's JPEG through PJA's codec: ppa2's (JDAT or JDAA), not ppa1's
+            if JNG:
+                if k < 2:
+                    error()
+            elif LENIENT == 0 or k < 2:
                 error()
         if mode != MODE_BYTES and mode != MODE_JPEG:
             lv = getb()

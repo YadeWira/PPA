@@ -22,7 +22,7 @@ FPCW32=${FPCW32-$W32DEF}
 mkdir -p "$OUT"; OUT=$(realpath "$OUT"); B=$OUT/build
 rm -rf "$B"; mkdir -p "$B/lin" "$B/win" "$B/w32"
 SRC=$PAS/plugin/ppa_zpaqstd.pas
-UNITS=(-Fu"$PAS" -Fi"$PAS" -Fu"$PAS/plugin" -Fi"$PAS/plugin" -Fu"$VEND" -Fi"$VEND")
+UNITS=(-Fu"$PAS" -Fi"$PAS" -Fu"$PAS/plugin" -Fi"$PAS/plugin" -Fu"$VEND" -Fi"$VEND" -Fu"$VEND/plugin" -Fi"$VEND/plugin")
 # the commit the plugin's info card names (codecinfoex in zpaq-std)
 export PPA_COMMIT=${PPA_COMMIT:-$(git -C "$PAS" describe --always --dirty --abbrev=7 2>/dev/null || true)}
 run() { "$@" > "$B/fpc.log" 2>&1 || { cat "$B/fpc.log"; exit 1; }; }

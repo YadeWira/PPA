@@ -1,0 +1,67 @@
+"""PPA's stream for ZPAQL, ppa2's part: a JNG's JPEG (its JDAT or JDAA
+stream, mode 2) through PJA's decoder. Compiled by tools/zpaql/gen_ppadec.py
+after PJA's sources (vendor/pja/pas/plugin/zpaql: pjadec.zl, consts.zl,
+model.zl, model7.zl and huff.zl, with NOARITH = 1: a JNG's JPEG is Huffman
+only), whose names it prefixes (pj_, PJ_) but for H's (hp, hsize, alloc,
+probeh, PROBE, HEAP: PPA's, the same) and out(), which becomes jout() here:
+the JPEG goes into M, where compose() takes its chunks' bytes from.
+
+Each JPEG's stream is PJA's version 7 with its model 0 (pjacodec.Compress,
+no parts), a substream of its own after the images' bands, in the order of
+the streams. Before each, pj_fresh() (made by gen_ppadec.py) puts PJA's
+variables and arrays back as they start, as fresh() would PJA's alone.
+
+Memory: PJA's words of H for each JPEG (pjazpaqlargs.ZpaqlWords7 less its
+static words; the heap is not given back between them), and in M the
+JPEG's bytes (the stream's length, as the chunks say)."""
+
+jop = 0
+joend = 0
+
+
+def jout(v):
+    """a byte of the JPEG, into M"""
+    global jop
+    if jop >= joend:
+        error()
+    M[jop] = v
+    jop += 1
+
+
+def jpegdec(first, last, dst, n):
+    """PJA's stream at M[first .. last) back to the JPEG, exactly n bytes at
+    M[dst ..] (huff.zl's main, without its segment)"""
+    global jop, joend
+    jop = dst
+    joend = dst + n
+    pj_fresh()
+    pj_tables()
+    pj_modeltables()
+    if last - first < 6 or M[first] != 7 or M[first + 1] != 0:
+        error()
+    hlen = M[first + 2] | (M[first + 3] << 8) | (M[first + 4] << 16) | (M[first + 5] << 24)
+    if hlen > last - first - 6:
+        error()
+    pj_dinit(first + 6, first + 6 + hlen)
+    pj_coderaw(n)
+    pj_parseheaders()
+    pj_scanbits()
+    pj_decodebands(first + 6 + hlen, last)
+    pj_recompose()
+    if jop != joend:
+        error()
+
+
+def jpegs(p):
+    """each JPEG stream into M[p ..], one after another; where they end"""
+    j = 1 + nbandsall
+    for s in range(nstreams):
+        st = stm + s * STREAMREC
+        if H[st + 3] == MODE_JPEG:
+            n = H[st + 16]
+            mcheck(p, n)
+            H[st + 17] = p
+            jpegdec(H[subpos + j], H[subpos + j] + H[sublen + j], p, n)
+            p += n
+            j += 1
+    return p

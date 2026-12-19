@@ -12,8 +12,16 @@
   frozen with that stream and its ZPAQL decoder: a new stream or a new
   decoder is a new name, and ppa1 stays here to read.
 
+  And ppa2 (1, from 0.9.0): a JNG, or an MNG holding one, which ppa1 does
+  not take: the same stream, its JPEGs (JDAT, JDAA) as PJA's codec stream
+  version 7 of its model 0, no parts (ppacodec's jpegZpaql: the stream its
+  ZPAQL, ppa1's with PJA's pja78 decoder inside, reads; ppazpaqlargs'
+  Ppa2Takes, Ppa2Args, Ppa2JpegTakes), a JNG's alpha of other than 8 bits
+  as bytes. Frozen the same way.
+
   Exported C functions:
-  - zpaqstd_codecs_v1(i): ppa1 at 0, NULL past it; zpaqstd_codec_v1: ppa1.
+  - zpaqstd_codecs_v1(i): ppa1 at 0, ppa2 at 1, NULL past them;
+    zpaqstd_codec_v1: ppa1.
     compress() gets a file's block (the file, and zpaq-std's list of
     fragments after it when the file is alone or the last of its group) and
     gives back ppacodec.Compress's stream with every image forced to the
@@ -152,18 +160,23 @@ begin
   Result := 2 * n + n div 2 + 1048576;
 end;
 
-function CompressIn(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt; threads: Integer): Int64;
+function CompressIn(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt; threads: Integer;
+  jng: Boolean): Int64;
 var stream: TBytes; why: string; stats: TCodecStats;
 begin
   if (n > MAX_BLOCK) or (src = nil) then Exit(ZS_ERR_DATA);
   try
     { no verification here: zpaq-std decodes every block and compares.
       The stream version its ZPAQL decodes, no newer: an image stream that
-      would need one (a later deflate recipe) goes as bytes }
-    if not Compress(Bytes(src, n), stream, why, stats, False, threads, MODE_STATIC, PPA1_ZPAQL_STREAM_VERSION) then
+      would need one (a later deflate recipe) goes as bytes. ppa2: a JNG's
+      JPEG as PJA's stream its ZPAQL decodes, or as bytes }
+    if not Compress(Bytes(src, n), stream, why, stats, False, threads, MODE_STATIC, PPA1_ZPAQL_STREAM_VERSION,
+                    LEVEL_DEFAULT, jng) then
       Exit(ZS_ERR_DATA);
     { only what the ZPAQL decodes, within its memory }
-    if Ppa1Args(stream) < 0 then Exit(ZS_ERR_DATA);
+    if jng then begin
+      if Ppa2Args(stream) < 0 then Exit(ZS_ERR_DATA);
+    end else if Ppa1Args(stream) < 0 then Exit(ZS_ERR_DATA);
     if SizeUInt(Length(stream)) > cap then Exit(ZS_ERR_DATA);
     if Length(stream) > 0 then Move(stream[0], dst^, Length(stream));
     Result := Length(stream);
@@ -177,7 +190,14 @@ function CodecCompress(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt; l
 var t: Integer;
 begin
   t := Enter;
-  try Result := CompressIn(src, n, dst, cap, t); finally Leave; end;
+  try Result := CompressIn(src, n, dst, cap, t, False); finally Leave; end;
+end;
+
+function CodecCompress2(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt; level: LongInt): Int64; cdecl;
+var t: Integer;
+begin
+  t := Enter;
+  try Result := CompressIn(src, n, dst, cap, t, True); finally Leave; end;
 end;
 
 function DecompressIn(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt; threads: Integer): Int64;
@@ -215,8 +235,8 @@ end;
   ppa1 does not take; query(ZS_QUERY_GROUP_WEIGHT): PPA1_GROUP_WEIGHT,
   past which zpaq-std starts another group, so that zpaq without the
   plugin decodes no block for much longer than one file. }
-function CodecQuery(what: LongInt; src: Pointer; n: SizeUInt): Int64; cdecl;
-var why: string; weight: Int64;
+function QueryOf(what: LongInt; src: Pointer; n: SizeUInt; jng: Boolean): Int64;
+var why: string; weight: Int64; ok: Boolean;
 begin
   Result := -1;
   if what = ZS_QUERY_SEGMENTS then Exit(1);
@@ -225,7 +245,8 @@ begin
     Result := 0;
     if (src = nil) or (n < 8) or (n > MAX_BLOCK) then Exit;
     try
-      if Ppa1Takes(Bytes(src, n), why, weight) then Result := weight;
+      if jng then ok := Ppa2Takes(Bytes(src, n), why, weight) else ok := Ppa1Takes(Bytes(src, n), why, weight);
+      if ok then Result := weight;
     except
       Result := 0;
     end;
@@ -233,10 +254,20 @@ begin
   end;
   if (what <> ZS_QUERY_ZPAQL_ARGS) or (n > MAX_BLOCK) or (src = nil) then Exit;
   try
-    Result := Ppa1Args(Bytes(src, n));
+    if jng then Result := Ppa2Args(Bytes(src, n)) else Result := Ppa1Args(Bytes(src, n));
   except
     Result := -1;
   end;
+end;
+
+function CodecQuery(what: LongInt; src: Pointer; n: SizeUInt): Int64; cdecl;
+begin
+  Result := QueryOf(what, src, n, False);
+end;
+
+function CodecQuery2(what: LongInt; src: Pointer; n: SizeUInt): Int64; cdecl;
+begin
+  Result := QueryOf(what, src, n, True);
 end;
 
 { 1: ppa1 takes the file; 2: a file of the PNG family (PNG, APNG, MNG,
@@ -245,11 +276,13 @@ end;
   without +rcmd read 2 as 0); 0: anything else }
 function zpaqstd_detect_v1(codecName: PChar; src: Pointer; n: SizeUInt): LongInt; cdecl;
 const TAIL: array[0..6] of Byte = ($4E, $47, $0D, $0A, $1A, $0A, 0);
-var why: string; p: PByte; k: Integer; isFamily: Boolean;
+var why: string; p: PByte; k: Integer; isFamily, jng: Boolean;
 begin
   Result := 0;
   if (codecName = nil) or (src = nil) or (n < 8) then Exit;
-  if StrComp(codecName, 'ppa1') <> 0 then Exit;
+  if StrComp(codecName, 'ppa2') = 0 then jng := True
+  else if StrComp(codecName, 'ppa1') = 0 then jng := False
+  else Exit;
   { \x89PNG, \x8AMNG, \x8BJNG, then \r\n\x1A\n }
   p := src;
   isFamily := ((p[0] = $89) and (p[1] = $50)) or ((p[0] = $8A) and (p[1] = $4D)) or ((p[0] = $8B) and (p[1] = $4A));
@@ -259,7 +292,9 @@ begin
   Result := 2;
   if n > MAX_BLOCK then Exit;
   try
-    if Ppa1Takes(Bytes(src, n), why) then Result := 1;
+    if jng then begin
+      if Ppa2Takes(Bytes(src, n), why) then Result := 1;
+    end else if Ppa1Takes(Bytes(src, n), why) then Result := 1;
   except
     Result := 2;
   end;
@@ -289,21 +324,45 @@ const
       points, so last), kanzi:9 85.5% in 39 s left out }
     'fallback_ma=bzip3:9,flzma2:10,zstd:19,lzma:9,deflate:12'#10 +
     'fallback_m=4,1,2,3,5'#10;
+  PPA2_INFO: AnsiString =
+    'name=ppa2'#10 +
+    'version=' + VERSION + ' (stream v2, static model, PJA''s JPEG stream v7)'#10 +
+    'author=Yade Bravo (YadeWira)'#10 +
+    'repo=https://github.com/YadeWira/PPA'#10 +
+    'license=MIT'#10 +
+    'commit=' + {$I %PPA_COMMIT%} + #10 +
+    'format=PPA codec stream v2 of a JNG file, or an MNG holding one: its JPEG (JDAT, JDAA) as PJA''s ' +
+    'codec stream v7 (model 0, no parts), its other images with the static model, the rest kept as bytes'#10 +
+    'notes=lossless: the original rebuilt byte for byte; a JPEG of 8 bits, Huffman, sequential or ' +
+    'progressive (PJA''s pja7 decoder, without its arithmetic coder, inside ppa1''s); ZPAQL config ' +
+    'comp 0 0 $3 $4 0 (H and M from the query)'#10 +
+    'fallback_ma=bzip3:9,flzma2:10,zstd:19,lzma:9,deflate:12'#10 +
+    'fallback_m=4,1,2,3,5'#10;
 
 { data(): the ZPAQL decoder only as ZS_DATA_ZPAQL_ARGS (its H and M come
   from the query), and the card; anything else, ZS_DATA_ZPAQL included, nil }
-function CodecData(what: LongInt; size: PSizeUInt): Pointer; cdecl;
+function DataOf(what: LongInt; size: PSizeUInt; const zpaql, info: AnsiString): Pointer;
 begin
   if what = ZS_DATA_ZPAQL_ARGS then begin
-    if size <> nil then size^ := Length(PPA1_ZPAQL) + 1;
-    Exit(PAnsiChar(PPA1_ZPAQL));
+    if size <> nil then size^ := Length(zpaql) + 1;
+    Exit(PAnsiChar(zpaql));
   end;
   if what = ZS_DATA_INFO then begin
-    if size <> nil then size^ := Length(PPA1_INFO);
-    Exit(PAnsiChar(PPA1_INFO));
+    if size <> nil then size^ := Length(info);
+    Exit(PAnsiChar(info));
   end;
   if size <> nil then size^ := 0;
   Result := nil;
+end;
+
+function CodecData(what: LongInt; size: PSizeUInt): Pointer; cdecl;
+begin
+  Result := DataOf(what, size, PPA1_ZPAQL, PPA1_INFO);
+end;
+
+function CodecData2(what: LongInt; size: PSizeUInt): Pointer; cdecl;
+begin
+  Result := DataOf(what, size, PPA2_ZPAQL, PPA2_INFO);
 end;
 
 const
@@ -319,6 +378,18 @@ const
     query: @CodecQuery;
     data: @CodecData
   );
+  ZsCodec2: TZsCodec = (
+    abi: ZS_CODEC_ABI;
+    name: 'ppa2';
+    library_: 'ppa2: PPA stream v2, static model, PJA JPEG v7 (YadeWira/PPA)';
+    min_level: PPA1_LEVEL;
+    max_level: PPA1_LEVEL;
+    bound: @CodecBound;
+    compress_: @CodecCompress2;
+    decompress_: @CodecDecompress;
+    query: @CodecQuery2;
+    data: @CodecData2
+  );
 
 function zpaqstd_codec_v1: PZsCodec; cdecl;
 begin
@@ -327,7 +398,9 @@ end;
 
 function zpaqstd_codecs_v1(i: LongInt): PZsCodec; cdecl;
 begin
-  if i = 0 then Result := @ZsCodec else Result := nil;
+  if i = 0 then Result := @ZsCodec
+  else if i = 1 then Result := @ZsCodec2
+  else Result := nil;
 end;
 
 { FPC 3.2.2 exports these names as written on Darwin too, where the C
@@ -353,4 +426,7 @@ begin
   ResetTestSettings;
   SetCodePath(cpC);
   StagesOn := False;
+  { ppa2's check of a JNG's JPEG stream (ppacodec does not link PJA's
+    zpaqlargs) }
+  JpegZpaqlTakes := @Ppa2JpegTakes;
 end.

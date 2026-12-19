@@ -4,6 +4,15 @@ PJA (https://github.com/YadeWira/PJA), tag `v0.9.18`, commit `b58879e`:
 only the sources the zpaq-std plugin is built from. MIT (`LICENSE`);
 `NOTICE` has the third-party notes.
 
+And `pas/plugin/zpaql/`, PJA's JPEG decoder in ZPAQL, from PJA commit
+`19335a9` (after 0.9.18: `huff.zl`'s `NOARITH`, the decoder without its
+arithmetic coder; the other files as in 0.9.18): `pjadec.zl`, `model.zl`,
+`model7.zl`, `huff.zl` and `consts.zl` unmodified, and `consts7.zl`,
+what PJA's `tools/zpaql/gen_pjadec.py` (`make_consts7`) makes from
+`TCoefModel.InitV7` at that commit. PPA's `tools/zpaql/gen_ppadec.py`
+compiles them inside the zpaq-std codec `ppa2`'s decoder (pja78's, with
+`NOARITH = 1`), with PJA's OK (19/12/2026).
+
 ## What is new in 0.9.18
 
 Nothing in the plugin but its version: the 31 codecs write and read the

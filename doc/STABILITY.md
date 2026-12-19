@@ -103,11 +103,13 @@ every release after.
 | codec | published | takes | stream | ZPAQL |
 |---|---|---|---|---|
 | `ppa1` | 0.2.0 | PNG, APNG, MNG whose every image is 8-bit gray, gray+alpha, RGB or RGBA, interlaced or not (no JNG), up to 7 MiB a file of filtered image bytes and a fixed cost per image, within the decoder's memory (H at most 2^26, M at most 2^28: `ppazpaqlargs.pas`) | codec stream version 2, every image with the static model, the rest as bytes | `pas/plugin/ppa1zpaql.inc`, a ZPAQL PCOMP of 19,264 bytes, `comp 0 0 $3 $4 0` |
+| `ppa2` | 0.9.0 | a JNG, or an MNG holding one, whose JPEGs (JDAT, JDAA) are 8-bit Huffman, sequential or progressive, with their restarts where the DRI says, no DNL, at most 256 scans (what PJA's `pja7` takes); its other images as `ppa1` takes them, a JNG's alpha in IDAT of 8 bits with the static model (of other depths as bytes); the same limits, a JPEG weighing 64 a block | codec stream version 2: each JPEG as PJA's codec stream version 7 of its model 0, no parts (mode 2), the images with the static model, the rest as bytes | `pas/plugin/ppa2zpaql.inc`, a ZPAQL PCOMP of 51,009 bytes, `comp 0 0 $3 $4 0`: `ppa1`'s with PJA's `pja78` decoder (PJA commit 19335a9, without its arithmetic coder) inside |
 
 `pas/plugin/VENDOR.md` has the rest (queries, `+rcmd`); every release
 carries the sources as `ppa-<tag>-zpaqstd.tar.gz`. What `ppa1` takes and
 writes may still change in the encoder (which images go as bytes, for
-one), never in what its decoder reads.
+one), never in what its decoder reads; the same for `ppa2`. `ppa1` takes
+no JNG and `ppa2` nothing else: zpaq-std asks them in that order.
 
 PPA's codecs for zpaq-std carry versioned names: each name keeps its
 index, its stream, what it takes and its ZPAQL decoder byte for byte from
