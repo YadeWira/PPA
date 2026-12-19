@@ -103,10 +103,10 @@ Speed on the 20 photos (two Xeon E5-2697A v4; 8 at once: `ppa -th 8`):
 | compress, 8 at once | 11.6 s | **2.7 s** | 11.5 s |
 | decompress, 8 at once | **1.3 s** | 1.9 s | 4.2 s |
 
-PPA is 20 to 29% smaller than packPNG, but slower to decompress: its
-context models cost as much to decode as to code. Its five levels against
-packPNG's modes, the corpus, 8 at once (size, compress / decompress; the
-other sets in [CODEC.md](doc/CODEC.md)):
+PPA is 20 to 29% smaller than packPNG, but slower to decompress: its context models cost as much to
+decode as to code. Its five levels against packPNG's modes, the corpus, 8 at once (size, compress /
+decompress; the other sets in [CODEC.md](doc/CODEC.md); `-tncp`, TNCP, is packPNG's neural coder
+still in prototype, built from its source: the published 2.0n binaries ignore it):
 
 | level | PPA | packPNG 2.0n |
 |---|---|---|

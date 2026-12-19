@@ -892,7 +892,8 @@ instructions a bit, the counters' and the mixer's), not memory's.
 ## Five levels against packPNG's modes (17/12/2026)
 
 Wira asked for five levels, each against one of packPNG's five modes
-(2.0n, the release of 16/12/2026; `-tncp` built from its source). The
+(2.0n, the release of 16/12/2026; `-tncp`, TNCP, its neural coder still
+in prototype, built from its source: the published binaries ignore it). The
 three sets, 8 at once (packPNG 8 processes, `ppa -th 8`), every file
 extracted and compared; load 4-11 on the two Xeon E5-2697A v4. packPNG
 `-fast` gives 12 of the corpus's 70 files back wrong or not at all (they
