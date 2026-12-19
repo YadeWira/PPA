@@ -52,7 +52,7 @@ Two codecs, indexes 0 and 1 of `zpaqstd_codecs_v1`, ABI 1:
   (pinned copy in PPA's `tools/zpaql`, PJA commit `114c395`, opt=3); the
   `.inc` is committed and PPA's tests check it is current.
 - The plugin links PPA's C part (`pas/build_c.sh`, with PJA's from
-  `vendor/pja`, libdeflate's compressor from `vendor/libdeflate` and
+  `vendor/pja`, libdeflate's compressor from `vendor/libdeflate`, zlib-ng's deflate from `vendor/zlib-ng` and
   zopfli's deflate from `vendor/zopfli`, which ppa1 never calls: it writes
   codec stream version 2). No library and no C
   runtime: the Windows DLL imports only

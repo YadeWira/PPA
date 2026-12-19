@@ -15,9 +15,9 @@ W=$(mktemp -d)
 trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/$NAME" "$OUT"
 # the plugin's sources: PPA's units and C, the plugin, PJA's vendored codec,
-# libdeflate's compressor and zopfli's deflate (ppacodec links them, though
+# libdeflate's compressor, zopfli's deflate and zlib-ng's (ppacodec links them, though
 # ppa1 and ppa2 write version 2)
-git archive "$C" LICENSE NOTICE pas/build_c.sh pas/plugin vendor/pja vendor/libdeflate vendor/zopfli \
+git archive "$C" LICENSE NOTICE pas/build_c.sh pas/plugin vendor/pja vendor/libdeflate vendor/zopfli vendor/zlib-ng \
   $(git ls-tree --name-only "$C" pas/ | grep -E '\.(pas|c|h|inc)$') | tar -x -C "$W/$NAME"
 PCOMP=$(git show "$C:pas/plugin/ppa1zpaql.inc" | grep -o '[0-9,]* bytes of PCOMP' | head -1 | cut -d' ' -f1 || true)
 PCOMP2=$(git show "$C:pas/plugin/ppa2zpaql.inc" 2>/dev/null | grep -o '[0-9,]* bytes of PCOMP' | head -1 | cut -d' ' -f1 || true)
