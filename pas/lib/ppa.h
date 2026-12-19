@@ -25,10 +25,10 @@
    Every buffer the library returns is freed with ppa_free(), never with
    free().
 
-   PPA's formats are not frozen before 0.9.0 (doc/STABILITY.md): what a
+   PPA's formats are fixed from 0.9.0 (doc/STABILITY.md): what any
    published release wrote is read by every later one; a .ppa or a filter
-   stream a later release wrote may not open in an earlier one, which says
-   so with PPA_E_VERSION. */
+   stream of a newer codec stream version may not open in an earlier
+   release, which says so with PPA_E_VERSION. */
 #ifndef PPA_H
 #define PPA_H
 
@@ -62,7 +62,7 @@ enum {
 /* Error codes may be added; a caller treats one it does not know as an
    error, as it treats PPA_E_DATA. */
 
-/* "ppa 0.8.0" */
+/* "ppa 0.9.0" */
 const char *PPA_CALL ppa_version(void);
 
 /* A file of the PNG family -> a .ppa. threads: how many at once (1 to 64;

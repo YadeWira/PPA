@@ -1,19 +1,16 @@
 # What does not change
 
-PPA's formats are **not frozen before 0.9.0** (Wira's decision of
-07/11/2026, as PJA's). Until then a release may change what it writes.
-What it may not do is stop reading what a published release wrote: every
-`.ppa`, filter stream and 7-Zip archive a published PPA wrote is read by
-every later release. A format change therefore comes with a new version
-number in the format, and the reader keeps the old one.
-
-From 0.9.0 every format below is fixed, as PJA's are from its 0.9.0.
-Before it, in this order: reference files of every codec stream version
-(`tests/`), a fuzz of 24 hours, the documents read against the code, and
-last a round of speed and memory work (Wira's decision of 11/12/2026),
-while a change it needs can still go into the format.
-1.0.0 is the release that brings a 7-Zip method ID of PPA's own, once
-7-Zip gives one.
+From 0.9.0, every format PPA writes is fixed (Wira's decision of
+07/11/2026, as PJA's from its 0.9.0): a `.ppa`, a filter stream or a 7-Zip
+archive written by 0.9.0, or by any earlier published release, is read by
+every release after it, and none of the formats below changes again.
+Before the freeze, in this order: reference files of every codec stream
+version (`tests/`), a fuzz of 24 hours, the documents read against the
+code, and a round of speed and memory work (Wira's decision of
+11/12/2026). A new kind of image or stream comes as a new codec stream
+version beside these, which the releases before it refuse cleanly (below),
+reading everything else as before. 1.0.0 is the release that brings a
+7-Zip method ID of PPA's own, once 7-Zip gives one.
 
 What may always change: speed, the encoder's choices (which model an image
 takes, the bands, zlib's parameters it finds first), and the files PPA
@@ -66,8 +63,7 @@ stream version, each written by the first release that writes it (every
 model, recipe kind and encoder: `tests/README.md`, `tests/mkref.sh`);
 `pas/tests/cli.sh` extracts them with every build, on the six platforms,
 and compares them with the files they hold: a published version stays
-readable (version 7's are this tree's until 0.8.0 is published, made again
-on purpose if version 7 changes before). Version 0 is never written and is
+readable. Version 0 is never written and is
 refused as damage; a version past the reader's own is refused as a newer
 PPA's. A JNG's JPEG
 carries PJA's codec stream, whose versions PJA keeps (its

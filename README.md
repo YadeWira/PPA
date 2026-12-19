@@ -21,9 +21,9 @@ output's name unless it verified: compressing decompresses the result and
 compares it with the input before writing, and extracting checks the size
 and the BLAKE3 hash stored in the `.ppa`.
 
-The formats freeze at 0.9.0; until then a release may write a newer
-format, but every `.ppa` and 7-Zip archive a published release wrote opens
-in every later one ([doc/STABILITY.md](doc/STABILITY.md)).
+The formats are fixed since 0.9.0: every `.ppa` and 7-Zip archive a
+published release wrote opens in every later one
+([doc/STABILITY.md](doc/STABILITY.md)).
 
 PPA belongs to a family of recompressors that share that rule: the original
 comes back byte for byte, and nothing is written unless it verified.
@@ -38,6 +38,7 @@ comes back byte for byte, and nothing is written unless it verified.
 | [POA](https://github.com/YadeWira/POA) | Ogg (Vorbis, Opus, FLAC, Speex, Theora) | (new) |
 | [PDA](https://github.com/YadeWira/PDA) | documents (PDF, Office, OpenDocument, EPUB, CHM, ...) | (new) |
 | [PZA](https://github.com/YadeWira/PZA) | deflate streams: zip, gzip, zlib | packZIP |
+| [PEA](https://github.com/YadeWira/PEA) | executables (PE, ELF, Mach-O), UPX-packed or not | (new) |
 
 | Cousin | What it does | Why a cousin |
 |---|---|---|
@@ -81,13 +82,13 @@ ppa list packed/*.ppa             # sizes and hashes
 
 ## Against other compressors
 
-PPA 0.8.0 (main, 17/12/2026; not yet released) against the byte-exact PNG
+PPA 0.9.0 (main, 19/12/2026; not yet released) against the byte-exact PNG
 recompressors [packPNG](https://github.com/YadeWira/packPNG) 2.0n (preflate
 and WebP-lossless) and [precomp](https://github.com/schnaader/precomp-cpp)
 0.4.7 (preflate and LZMA), one file at a time; each set's whole output
 against its input, every file extracted and compared ([details][wComp]).
 
-| set | files | size | packPNG 2.0n | precomp 0.4.7 | PPA 0.8.0 |
+| set | files | size | packPNG 2.0n | precomp 0.4.7 | PPA 0.9.0 |
 |---|---|---|---|---|---|
 | the PNG family of a sample corpus (PNG, APNG, MNG, JNG, CgBI) | 70 | 32.9 MB | 76.99% | 97.81% | **54.56%** |
 | photos as PNG (1.3 to 2.9 MP) | 20 | 40.3 MB | 73.92% | 103.62% | **58.76%** |
@@ -95,12 +96,12 @@ against its input, every file extracted and compared ([details][wComp]).
 
 Speed on the 20 photos (two Xeon E5-2697A v4; 8 at once: `ppa -th 8`):
 
-| | packPNG 2.0n | precomp 0.4.7 | PPA 0.8.0 |
+| | packPNG 2.0n | precomp 0.4.7 | PPA 0.9.0 |
 |---|---|---|---|
 | compress, 1 thread | 79.9 s | **17.7 s** | 49.6 s |
 | decompress, 1 thread | **8.2 s** | 11.9 s | 22.4 s |
-| compress, 8 at once | 11.6 s | **2.7 s** | 15.5 s |
-| decompress, 8 at once | **1.3 s** | 1.9 s | 7.7 s |
+| compress, 8 at once | 11.6 s | **2.7 s** | 11.5 s |
+| decompress, 8 at once | **1.3 s** | 1.9 s | 4.2 s |
 
 PPA is 20 to 29% smaller than packPNG, but slower to decompress: its
 context models cost as much to decode as to code. Its five levels against
@@ -109,11 +110,11 @@ other sets in [CODEC.md](doc/CODEC.md)):
 
 | level | PPA | packPNG 2.0n |
 |---|---|---|
-| `-1` (`--fast`) / `-fast` | **58.77%**, 11.1 / 5.5 s | 82.46% (12 files not back), 9.8 / 4.4 s |
-| `-2` / `-tpcl` | **57.49%**, 10.3 / 5.5 s | 81.70%, 10.1 / 4.3 s |
-| `-3` (default) / default | **54.56%**, 39.5 / 20.0 s | 76.99%, 11.3 / 4.5 s |
-| `-4` / `-tncp` | **50.80%**, 49.9 / 39.1 s | 79.29%, 15.8 / 12.7 s |
-| `-5` (`--max`) / `-preflate-max` | **50.44%**, 56.6 / 58.0 s | 71.07%, 26.8 / 25.5 s |
+| `-1` (`--fast`) / `-fast` | **58.77%**, 10.5 / 6.1 s | 82.46% (12 files not back), 9.8 / 4.4 s |
+| `-2` / `-tpcl` | **57.49%**, 10.5 / 6.1 s | 81.70%, 10.1 / 4.3 s |
+| `-3` (default) / default | **54.56%**, 26.8 / 11.2 s | 76.99%, 11.3 / 4.5 s |
+| `-4` / `-tncp` | **50.80%**, 48.2 / 24.2 s | 79.29%, 15.8 / 12.7 s |
+| `-5` (`--max`) / `-preflate-max` | **50.44%**, 53.0 / 28.1 s | 71.07%, 26.8 / 25.5 s |
 
 ## Safe by design
 

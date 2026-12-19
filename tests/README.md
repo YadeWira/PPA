@@ -53,8 +53,9 @@ bytes as that file, or the release that broke them is not published.
 | `ppa4/` | 0.4.0 | kind 2's libdeflate (oxipng) |
 | `ppa5/` | 0.5.0 | kind 2's zopfli 1.0.3 |
 | `ppa6/` | 0.6.0 | kind 2's zopfli, the Rust port |
-| `ppa7/` | 0.8.0 (this tree until it is published) | the Adam7 model (8 and 16 bits, gray and colour, with alpha), the slow model's second form (8 and 16 bits), kind 2's zlib-ng |
+| `ppa7/` | 0.8.0 | the Adam7 model (8 and 16 bits, gray and colour, with alpha), the slow model's second form (8 and 16 bits), kind 2's zlib-ng |
 
-Version 7 is not published yet: until 0.8.0 is, a change to it is made
-again here (`tests/mkref.sh`) on purpose, never to make the test pass.
+Every version here is published, and from 0.9.0 the formats are fixed
+(`doc/STABILITY.md`): these files never change, and a release that does
+not give them back byte for byte is not published.
 

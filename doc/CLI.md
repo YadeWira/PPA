@@ -176,14 +176,15 @@ two, each is compressed, compared with its expected `.ppa`, and extracted
 back. `--path=PATH` checks that path alone. Exit 0 only if every check
 passed. CI runs it on every platform.
 
-The streams are not frozen before 0.9.0 (`FORMAT.md`): a change to one
-changes some expected `.ppa`, `tools/gen_selftest.py` writes the include
-again, and `pas/run_tests.sh` fails while it is not current.
+The formats are fixed from 0.9.0 (`STABILITY.md`), but the encoder's
+choices may still change: a change to one changes some expected `.ppa`,
+`tools/gen_selftest.py` writes the include again, and `pas/run_tests.sh`
+fails while it is not current.
 
 ### `ppa --version`
 
 ```
-ppa 0.8.0
+ppa 0.9.0
 stream_version: 7
 format_version: 1
 commit: 5dee99a

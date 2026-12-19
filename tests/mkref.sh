@@ -4,8 +4,8 @@
 # first release that writes that version, its published linux-x86_64
 # binary (REL=dir holding ppa-<version>-linux-x86_64/ppa), with
 # PPA_TEST_KEEP_STREAM=1 (coded even when not smaller) and the model
-# PPA_TEST_MODEL names; version 7's by this tree's ppa (PPA=path). Each
-# file's stream version is checked, and each listed in tests/pparef.tsv
+# PPA_TEST_MODEL names. Each file's stream version is checked (by this
+# tree's ppa, PPA=path), and each listed in tests/pparef.tsv
 # with the file it holds: pas/tests/cli.sh extracts them all and compares.
 #
 #   REL=/path/to/releases PPA=/path/to/ppa tests/mkref.sh
@@ -53,11 +53,11 @@ mk 5 "$(r 0.5.0)" - rgba8-zopfli png3/rgba8-zopfli.png
 mk 6 "$(r 0.6.0)" - gray8-oxipng-zopfli png3/gray8-oxipng-zopfli.png
 # version 7 (0.8.0): the Adam7 model, the slow model's second form (8 and
 # 16 bits), zlib-ng
-mk 7 "$PPA" adam adam7-rgb8 adam7/rgb8.png
-mk 7 "$PPA" adam adam7-rgba16 adam7/rgba16.png
-mk 7 "$PPA" adam adam7-gray8 adam7/gray8.png
-mk 7 "$PPA" adam adam7-ga16 adam7/ga16.png
-mk 7 "$PPA" slow rgb8 png/rgb8.png
-mk 7 "$PPA" slow rgb16 png/rgb16.png
-mk 7 "$PPA" slow gray8 png/gray8.png
-mk 7 "$PPA" fast rgb8-zlibng1 png3/rgb8-zlibng1.png
+mk 7 "$(r 0.8.0)" adam adam7-rgb8 adam7/rgb8.png
+mk 7 "$(r 0.8.0)" adam adam7-rgba16 adam7/rgba16.png
+mk 7 "$(r 0.8.0)" adam adam7-gray8 adam7/gray8.png
+mk 7 "$(r 0.8.0)" adam adam7-ga16 adam7/ga16.png
+mk 7 "$(r 0.8.0)" slow rgb8 png/rgb8.png
+mk 7 "$(r 0.8.0)" slow rgb16 png/rgb16.png
+mk 7 "$(r 0.8.0)" slow gray8 png/gray8.png
+mk 7 "$(r 0.8.0)" fast rgb8-zlibng1 png3/rgb8-zlibng1.png

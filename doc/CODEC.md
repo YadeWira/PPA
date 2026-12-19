@@ -936,6 +936,24 @@ zopfli up to 1 MiB gave 54.57%, too near `-5`; 7%, 55.81%). A first `-1`, the st
 dropped: 74.40% of the corpus (69.13% of the generated set), 15 points
 above the next level for a third less time (7.3 / 3.6 s).
 
+**0.9.0's times** (19/12/2026), after the speed round's threads (a
+file's bands take the threads other files give back, `.ppa` files
+ordered by their decoding time, a file's threads by its share of the
+work) and the slow model's SSE4.1 loop: the same sizes, every file;
+8 at once, `a` / `x`, the best of two runs, load 13 to 29.
+
+| level | corpus | photos | generated |
+|---|---|---|---|
+| `-1` | 10.5 / 6.1 s | 4.2 / 2.5 s | 8.7 / 4.4 s |
+| `-2` | 10.5 / 6.1 s | 5.8 / 3.6 s | 8.4 / 4.4 s |
+| `-3` | 26.8 / 11.2 s | 11.5 / 4.2 s | 16.6 / 7.1 s |
+| `-4` | 48.2 / 24.2 s | 15.0 / 7.0 s | 16.7 / 7.5 s |
+| `-5` | 53.0 / 28.1 s | 36.6 / 18.1 s | 27.5 / 13.4 s |
+
+One thread changes little: the 20 photos at `-3`, 0.8.0 and 0.9.0 side
+by side, 54.7 / 25.5 s and 57.1 / 26.2 s (load 9 to 11; built alike,
+the two run the same instructions).
+
 ## Speed, first pass (31/10/2026)
 
 Measured first, phase by phase (`measure_phases`), on the corpus's

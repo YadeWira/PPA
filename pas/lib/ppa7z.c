@@ -19,9 +19,9 @@
    The method's ID, 03 7F 11, is in the slot 7-Zip's DOC/Methods.txt leaves
    for an experimental method (beside PJA's 03 7F 01 and 03 7F 02, so that
    both plugins can sit in the same Codecs folder), until 7-Zip gives PPA an
-   ID of its own. PPA's formats are not frozen before 0.9.0: an archive
-   a later plugin wrote may not open with an earlier one (the other way
-   round it always does). */
+   ID of its own. PPA's formats are fixed from 0.9.0: an archive any
+   published plugin wrote opens with every later one (one of a newer codec
+   stream version may not open with an earlier one, which says so). */
 #include <stddef.h>
 #include <stdint.h>
 
@@ -537,6 +537,6 @@ HRESULT ppa7z_GetModuleProp(uint32_t prop, propvariant_t *v) {
   if (!v) return E_INVALIDARG;
   v->vt = VT_EMPTY;
   if (prop == M_INTERFACE_TYPE) { v->vt = VT_UI4; v->v.u32 = 0; }   /* no virtual destructor */
-  else if (prop == M_VERSION) { v->vt = VT_UI4; v->v.u32 = (0u << 16) | 80u; }   /* 0.80 = PPA 0.8.0, checked against ppasysinfo's VERSION by run_tests.sh */
+  else if (prop == M_VERSION) { v->vt = VT_UI4; v->v.u32 = (0u << 16) | 90u; }   /* 0.90 = PPA 0.9.0, checked against ppasysinfo's VERSION by run_tests.sh */
   return S_OK;
 }
