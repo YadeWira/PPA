@@ -114,7 +114,16 @@ The settings the `ppa` command's tests read from the environment
 (`PPA_TEST_*`, `PPA_NOC`) are put back to their defaults when the library
 loads: a host's environment does not change its streams (CI runs the test
 with them set). PJA's own (`PJA_NOASM`, `PJA_NOAVX2`, `PJA_BANDS_REVERSE`)
-still apply to a JNG's JPEG; they change the speed only.
+still apply to a JNG's JPEG; they change the speed only. A program that
+builds PPA's Pascal units into itself, not the library, does the same when
+it starts: `ppacodec.ResetTestSettings` and `ppaformat.TestKeepStream :=
+False` (`PPA_TEST_BAND_BYTES` would make streams that only that value
+reads back).
+
+Built with clang for Windows x64, the C part (`pas/build_c.sh`) adds
+`-fno-auto-import` to zlib-ng's objects, as gcc there takes
+`-mcmodel=small`: without it FreePascal's linker stops (internal error
+200603061).
 
 ### One deflate stream (since 0.7.0)
 

@@ -244,7 +244,7 @@ like one, its passes' filters kept in the structure; the decoder puts the
 pixels back into the passes (`Reinterlace`). Neighbours in the image, not in
 the pass: 16% smaller than version 7 at `-1` and `-3` on the corpus's
 interlaced images of 8 and 16 bits, 9% at `-5` (against the Adam7 model); the
-Adam7 model is then written only when asked for (`PPA_TEST_MODEL=5`). A
+Adam7 model is then written only when asked for (`PPA_TEST_MODEL=adam`). A
 non-interlaced image goes in horizontal
 bands: nb = its filtered bytes (the filter bytes counted) div 2 MiB
 (`BAND_BYTES`), at least 1 and at most 16 (`MAX_BANDS`); each band
