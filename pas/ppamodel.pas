@@ -40,6 +40,10 @@ const
     expected byte), for 8 bits or fewer two expected bytes; before it, the
     model of 0.1.0 to 0.7.x }
   SLOW7_VERSION = 7;
+  { the version from which the slow model's 16-bit model takes, for the
+    third channel of RGB and RGBA (blue), both channels before: the red's
+    residual and changes with the green's }
+  SLOW8_VERSION = 8;
 
 { An image with the slow model, as stream version streamVer has it
   (SLOW7_VERSION) }
@@ -159,7 +163,8 @@ type
     e16c: array[0..47] of TCounter;
     { an image of 8-bit samples or fewer takes them (version 7) }
     expect8: Boolean;
-    { the 16-bit model: 0 none, 1 versions up to 6's, 2 version 7's }
+    { the 16-bit model: 0 none, 1 versions up to 6's, 2 version 7's, 3
+      version 8's (RGB and RGBA, not on the Adam7 model's canvas) }
     sample16: Integer;
     { the Adam7 model's canvas (CodeImageAdam), else nil }
     cv: TBytes;
@@ -666,8 +671,8 @@ begin
           base[6] := Hash(k, Cardinal(la + 1) or (Cardinal(lg + 1) shl 9), 14);
         end;
       end;
-      if m.sample16 = 2 then begin
-        { ppamodelc.c's 16-bit model of version 7 }
+      if m.sample16 >= 2 then begin
+        { ppamodelc.c's 16-bit model of version 7 (and 8) }
         lob := k and 1; ch := k shr 1;
         s0 := x - lob;
         if s0 >= bpp then w16 := Sample16At(px, row + s0 - bpp) else w16 := 0;
@@ -689,6 +694,16 @@ begin
           if hasPrior then nd := Sample16At(px, prior + i) else nd := jj;
           if hasPrior and (i >= bpp) then b := Sample16At(px, prior + i - bpp) else b := nd;
           r1 := v - Clamp16(jj + nd - b); dw1 := v - jj; dn1 := v - nd;
+          if (m.sample16 = 3) and (ch = 2) then begin
+            { version 8: blue by green and red, the residual 2 to 1 }
+            i := s0 - 4;
+            v := Sample16At(px, row + i);
+            if i >= bpp then jj := Sample16At(px, row + i - bpp) else jj := 0;
+            if hasPrior then nd := Sample16At(px, prior + i) else nd := jj;
+            if hasPrior and (i >= bpp) then b := Sample16At(px, prior + i - bpp) else b := nd;
+            r1 := (2 * r1 + (v - Clamp16(jj + nd - b))) div 3;
+            dw1 := (dw1 + (v - jj)) div 2; dn1 := (dn1 + (v - nd)) div 2;
+          end;
         end;
         pr16[0] := w16; pr16[1] := n16; pr16[2] := Clamp16(n16 + dn1); pr16[3] := (w16 + n16 + 1) shr 1;
         pr16[4] := Clamp16(w16 + dw1); pr16[5] := Clamp16(g16 + r1); pr16[6] := Clamp16(2 * n16 - nn16);
@@ -914,6 +929,7 @@ begin
   ra.mtab := @m.mtab[0]; ra.mbits := m.mbits;
   ra.mptr := @m.mptr; ra.mlen := @m.mlen; ra.mm := @m.mm[0];
   if px.info.depth <> 16 then m.sample16 := 0
+  else if (streamVer >= SLOW8_VERSION) and not adam and (px.info.colorType in [2, 6]) then m.sample16 := 3
   else if streamVer >= SLOW7_VERSION then m.sample16 := 2
   else m.sample16 := 1;
   ra.sample16 := m.sample16;

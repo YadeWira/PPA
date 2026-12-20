@@ -335,7 +335,7 @@ begin
   Result := False;
   stream := nil;
   if not Ppa1Takes(d, why) then begin Check(False, name + ': detection refuses it: ' + why); Exit; end;
-  if not Compress(d, own, why, stats, False, 1, MODE_STATIC) then begin Check(False, name + ': compress: ' + why); Exit; end;
+  if not Compress(d, own, why, stats, False, 1, MODE_STATIC, PPA1_ZPAQL_STREAM_VERSION) then begin Check(False, name + ': compress: ' + why); Exit; end;
   if not keep then begin
     stream := own;
     Result := Needs(name, d, stream, nd);
@@ -343,7 +343,7 @@ begin
   end;
   KeepGivenModel := True;
   try
-    if not Compress(d, stream, why, stats, False, 1, MODE_STATIC) then begin
+    if not Compress(d, stream, why, stats, False, 1, MODE_STATIC, PPA1_ZPAQL_STREAM_VERSION) then begin
       Check(False, name + ': compress, every image static: ' + why); Exit;
     end;
   finally KeepGivenModel := False; end;
@@ -378,7 +378,7 @@ var why: string; stream: TBytes; stats: TCodecStats;
 begin
   Check(not Ppa1Takes(d, why), name + ': refused by the detection');
   { and its stream, compressed as the plugin does, not ppa1's }
-  if Compress(d, stream, why, stats, False, 1, MODE_STATIC) then
+  if Compress(d, stream, why, stats, False, 1, MODE_STATIC, PPA1_ZPAQL_STREAM_VERSION) then
     Check(Ppa1Args(stream) < 0, name + ': the query refuses its stream');
 end;
 
@@ -477,7 +477,7 @@ begin
   if Compress(MakeOther(8, 3), stream, why, stats, False, 1) then
     Check(Ppa1Args(stream) < 0, 'the query of a palette image''s stream: -1');
   d := MakePng(64, 64, 2, 0, 6, 0, 8, 15, 0, nil);
-  if Compress(d, stream, why, stats, False, 1, MODE_STATIC) then begin
+  if Compress(d, stream, why, stats, False, 1, MODE_STATIC, PPA1_ZPAQL_STREAM_VERSION) then begin
     Check(Ppa1Args(Copy(stream, 0, Length(stream) - 1)) < 0, 'the query of a cut stream: -1');
     stream[0] := 1;
     Check(Ppa1Args(stream) < 0, 'the query of a stream of another version: -1');

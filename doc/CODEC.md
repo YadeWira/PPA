@@ -213,7 +213,7 @@ with a prototype of each when the ZPAQL is written.
 ## Layer 6: the stream
 
 `ppacodec.Compress` takes a whole file. The stream is one version byte
-(`STREAM_VERSION`: 7 since 0.8.0, the Adam7 model, the slow model's second form and kind 2's zlib-ng, versions 4 to 6 the
+(`STREAM_VERSION`: 8 since 0.9.2, an interlaced image coded flat; 7 since 0.8.0, the Adam7 model, the slow model's second form and kind 2's zlib-ng, versions 4 to 6 the
 deflate recipes of libdeflate and zopfli (below); 3 since 0.3.0, each image's deflate recipe of any kind;
 2 since 0.1.1, the static model's 320 contexts; 1, PPA 0.1.0's; all still
 read; a file is written with the oldest version that holds it, never newer
@@ -237,7 +237,15 @@ substream each: for the images of 8-bit samples that are not a palette,
 `CodeImageBand`, as the choice below says; `CodeImageBand` for the others,
 and for every image with `-3` (`--max`), but `CodeImageAdam` for an
 interlaced image of 8- or 16-bit samples there and wherever the slow model
-would code it (from version 7). A non-interlaced image goes in horizontal
+would code it (from version 7). From version 8 an interlaced image of 8-
+or 16-bit samples is coded **flat**: its pixels in raster order, as the same
+image not interlaced (`ppapixels.Flatten`), by any of the models and in bands
+like one, its passes' filters kept in the structure; the decoder puts the
+pixels back into the passes (`Reinterlace`). Neighbours in the image, not in
+the pass: 16% smaller than version 7 at `-1` and `-3` on the corpus's
+interlaced images of 8 and 16 bits, 9% at `-5` (against the Adam7 model); the
+Adam7 model is then written only when asked for (`PPA_TEST_MODEL=5`). A
+non-interlaced image goes in horizontal
 bands: nb = its filtered bytes (the filter bytes counted) div 2 MiB
 (`BAND_BYTES`), at least 1 and at most 16 (`MAX_BANDS`); each band
 ceil(height / nb) rows, the last the rest (so there may be fewer than nb);
@@ -346,7 +354,9 @@ above 15). `u32 BE` is 4 bytes, big-endian.
      its mode (a byte, below), and for an image mode its recipe (version 3
      and later: its length, *varint*, and `RecipeBytes`; versions 1 and 2:
      `RecipeBytesV2`, doc/PREFLATE.md) and the bytes after its image (their
-     length, *varint*, and the bytes).
+     length, *varint*, and the bytes); from version 8 then a byte, 1 for an
+     image coded flat (then its passes' filters: their count, *varint*,
+     which must be the image's lines, and the bytes, each at most 4), else 0.
 5. **Substreams 1 on**: each image's bands, in stream order and top to
    bottom (one substream each: an arithmetic stream of the model its mode
    names, or the static model's own, `ppastatic`), then each JPEG's PJA
@@ -357,6 +367,7 @@ model, 4 the static model, 5 the Adam7 model (version 7 and later).
 
 **Refused as damage**, besides any count, length or cap above: a mode
 above 5; mode 5 in a stream below version 7, or for an image that is not
+interlaced with 8- or 16-bit samples, or flat; a flat image that is not
 interlaced with 8- or 16-bit samples; mode 2 for IDAT or fdAT; modes 3 and
 4 for an image the fast and static models do not take (8-bit gray, gray
 and alpha, RGB, RGBA); a recipe whose version (`RecipeVersion`) is above
@@ -834,6 +845,15 @@ of 0.1.0 to 0.7.x); images of 8 bits change in version 7 too (below). The
 form follows the stream's version byte, not the image: below 7 the first
 form for every image, from 7 the second. A file with an image of the slow
 model is a version 7 stream.
+
+From stream version 8 (`SLOW8_VERSION`, 0.9.2), RGB and RGBA of 16 bits
+(not on the Adam7 model's canvas) take blue by both channels before it: its
+"channel before" residual is (2 x green's + red's) / 3, its changes from W
+and from N the average of green's and red's (each division towards zero).
+On the 11 RGB and RGBA images of 16 bits not interlaced 2,815,290 ->
+2,783,335 bytes at `-3` (-1.1%; the large photos -1.2%), the same weights
+tried against 1:1 (-0.9%), 3:1 (-1.1%) and 3:2 (-1.05%). Such an image makes
+the file a version 8 stream; gray stays version 7's.
 
 ### Samples of 8 bits: two expected bytes
 

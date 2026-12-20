@@ -39,7 +39,7 @@
 
 /* the newest codec stream version (and recipe version) this PPA writes
    (ppacodec's STREAM_VERSION): above it, a newer PPA's */
-#define STREAM_VERSION 7
+#define STREAM_VERSION 8
 
 static int checks, failures;
 static void check(int ok, const char *what, const char *name) {

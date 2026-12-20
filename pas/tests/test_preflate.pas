@@ -75,7 +75,8 @@ var
   tsv: TextFile;
   recipeHash: QWord;   { FNV-1a of every recipe's bytes, in order }
   nCodecV: array[2..7] of Int64;   { -codec: the files Compress wrote in each stream version with maxVersion 6 }
-  nCodec7: Int64;                  { -codec: the files it wrote in version 7 (the default) }
+  nCodec7: Int64;                  { -codec: the files it wrote in version 7 or 8 (the default) }
+  nCodec8: Int64;                  { -codec: the files it wrote in version 8 (an interlaced image coded flat) }
 
 procedure Fail(const s: string);
 begin
@@ -271,12 +272,19 @@ end;
   is version 7's, as an image of 8 bits with the slow model takes its
   expected bytes) or the Adam7 model: with maxVersion 6, version 6 at most
   (the version the recipes need: what -minv3 to -minv6 count),
-  and a version 7 stream read as version 6 does not give the file. Each
-  stream, verified as it is made, decompresses to the file. }
+  and a version 7 stream read as version 6 does not give the file. Version
+  8 when an interlaced image of 8 or 16 bits is coded flat: with maxVersion
+  7, version 7 at most, the same stream as the default's when that is not
+  version 8, and a version 8 stream read as version 7 does not give the
+  file. Each stream, verified as it is made, decompresses to the file. }
 procedure CheckCodec(const d: TBytes; const name: string);
-var s0, s2, s3, s4, s5, s6, back: TBytes; why: string; stats: TCodecStats; t0, t2, t3, t4, t5, t6: Boolean;
+var s0, s2, s3, s4, s5, s6, s7, s8, back: TBytes; why: string; stats: TCodecStats; t0, t2, t3, t4, t5, t6, t7: Boolean;
 begin
   t0 := Compress(d, s0, why, stats, True, 1);
+  t7 := Compress(d, s7, why, stats, True, 1, -1, 7);
+  if t0 <> t7 then Fail('Compress takes the file with maxVersion 7 and not by default: ' + name);
+  if t7 and not (s7[0] in [2, 3, 4, 5, 6, 7]) then Fail('Compress with maxVersion 7 wrote another version: ' + name);
+  if t0 and (s0[0] <= 7) and not Same(s0, s7) then Fail('a version 2 to 7 stream differs with maxVersion 7: ' + name);
   t2 := Compress(d, s2, why, stats, True, 1, -1, 2);
   t3 := Compress(d, s3, why, stats, True, 1, -1, 3);
   t4 := Compress(d, s4, why, stats, True, 1, -1, 4);
@@ -292,20 +300,27 @@ begin
   if t0 and (s0[0] <= 4) and not Same(s0, s4) then Fail('a version 2 to 4 stream differs with maxVersion 4: ' + name);
   if t2 and (s2[0] <> 2) then Fail('Compress with maxVersion 2 wrote another version: ' + name);
   if t3 and not (s3[0] in [2, 3]) then Fail('Compress with maxVersion 3 wrote another version: ' + name);
-  if t0 and not (s0[0] in [2, 3, 4, 5, 6, 7]) then Fail('Compress wrote a version other than 2 to 7: ' + name);
+  if t0 and not (s0[0] in [2, 3, 4, 5, 6, 7, 8]) then Fail('Compress wrote a version other than 2 to 8: ' + name);
   if t0 and (s0[0] = 2) and not Same(s0, s2) then Fail('a version 2 stream differs with maxVersion 2: ' + name);
   if t0 and (s0[0] <= 3) and not Same(s0, s3) then Fail('a version 2 or 3 stream differs with maxVersion 3: ' + name);
   if t0 then begin
     if t6 then Inc(nCodecV[s6[0]]);
-    if s0[0] = 7 then Inc(nCodec7);
+    if s0[0] >= 7 then Inc(nCodec7);
+    if s0[0] = 8 then begin
+      Inc(nCodec8);
+      if not Decompress(s7, Length(d), back, why) or not Same(back, d) then Fail('the version 7 stream does not come back: ' + name);
+      s8 := Copy(s0, 0, Length(s0));
+      s8[0] := 7;
+      if Decompress(s8, Length(d), back, why) and Same(back, d) then Fail('a version 8 stream read as version 7 gives the file: ' + name);
+    end;
     if not Decompress(s0, Length(d), back, why) or not Same(back, d) then Fail('the default stream does not come back: ' + name);
     if not Decompress(s2, Length(d), back, why) or not Same(back, d) then Fail('the version 2 stream does not come back: ' + name);
     if not Decompress(s3, Length(d), back, why) or not Same(back, d) then Fail('the version 3 stream does not come back: ' + name);
     if not Decompress(s4, Length(d), back, why) or not Same(back, d) then Fail('the version 4 stream does not come back: ' + name);
     if not Decompress(s5, Length(d), back, why) or not Same(back, d) then Fail('the version 5 stream does not come back: ' + name);
     if not Decompress(s6, Length(d), back, why) or not Same(back, d) then Fail('the version 6 stream does not come back: ' + name);
-    if s0[0] = 7 then begin
-      s6 := Copy(s0, 0, Length(s0));
+    if s7[0] = 7 then begin
+      s6 := Copy(s7, 0, Length(s7));
       s6[0] := 6;
       if Decompress(s6, Length(d), back, why) and Same(back, d) then Fail('a version 7 stream read as version 6 gives the file: ' + name);
     end;
@@ -1816,8 +1831,8 @@ begin
   if nCodecV[5] < minV5 then Fail(Format('%d files in codec stream version 5 < minimum %d', [nCodecV[5], minV5]));
   if nCodecV[6] < minV6 then Fail(Format('%d files in codec stream version 6 < minimum %d', [nCodecV[6], minV6]));
   if codec then Writeln(Format('codec: %d files in stream version 2, %d in version 3, %d in version 4, %d in version 5, ' +
-    '%d in version 6 with maxVersion 6; %d in version 7 by default (each back, and in versions 2 to 6 too)',
-    [nCodecV[2], nCodecV[3], nCodecV[4], nCodecV[5], nCodecV[6], nCodec7]));
+    '%d in version 6 with maxVersion 6; %d in version 7 or 8 by default, %d of them in 8 (each back, and in versions 2 to 7 too)',
+    [nCodecV[2], nCodecV[3], nCodecV[4], nCodecV[5], nCodecV[6], nCodec7, nCodec8]));
   if dirKind0 + dirKind1 + dirKind2 + dirKind3 < minOk then
     Fail(Format('%d with a recipe < minimum %d', [dirKind0 + dirKind1 + dirKind2 + dirKind3, minOk]));
   Writeln(Format('%d streams: %d kind 0 (%d bytes), %d kind 1 (%d bytes), %d kind 2 (%d bytes), %d kind 3 (%d bytes, ' +

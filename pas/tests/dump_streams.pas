@@ -364,10 +364,10 @@ begin
       end;
     end;
     { PPA_DUMP_MODEL=fast: every image the fast model can take with it
-      instead (ppa3's ZPAQL decoder's check) }
+      instead (ppa3's ZPAQL decoder's check); stream version 2, the ZPAQL decoders' }
     if GetEnvironmentVariable('PPA_DUMP_MODEL') = 'fast' then TestModel := MODE_FAST else TestModel := MODE_STATIC;
     SetC(True);
-    if not Compress(d, st, why, stats, True, 1) then begin
+    if not Compress(d, st, why, stats, True, 1, -1, 2) then begin
       L.Add('  "taken": false, "why": ' + JS(why));
       L.Add('}');
       L.SaveToFile(base + '.json');
