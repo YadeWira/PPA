@@ -88,11 +88,11 @@ and WebP-lossless) and [precomp](https://github.com/schnaader/precomp-cpp)
 0.4.7 (preflate and LZMA), one file at a time; each set's whole output
 against its input, every file extracted and compared ([details][wComp]).
 
-| set | files | size | packPNG 2.0n | precomp 0.4.7 | PPA 0.9.0 |
+| set | files | size | packPNG 2.0n | precomp 0.4.7 | PPA 0.9.2 |
 |---|---|---|---|---|---|
-| the PNG family of a sample corpus (PNG, APNG, MNG, JNG, CgBI) | 70 | 32.9 MB | 76.99% | 97.81% | **54.56%** |
+| the PNG family of a sample corpus (PNG, APNG, MNG, JNG, CgBI) | 70 | 32.9 MB | 76.99% | 97.81% | **54.55%** |
 | photos as PNG (1.3 to 2.9 MP) | 20 | 40.3 MB | 73.92% | 103.62% | **58.76%** |
-| generated (zlib levels, filters and strategies, colour types, 16 bits, Adam7, optipng, oxipng) | 75 | 15.7 MB | 75.59% | 95.86% | **55.56%** |
+| generated (zlib levels, filters and strategies, colour types, 16 bits, Adam7, optipng, oxipng) | 75 | 15.7 MB | 75.59% | 95.86% | **53.31%** |
 
 Speed on the 20 photos (two Xeon E5-2697A v4; 8 at once: `ppa -th 8`):
 

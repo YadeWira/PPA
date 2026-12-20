@@ -537,6 +537,6 @@ HRESULT ppa7z_GetModuleProp(uint32_t prop, propvariant_t *v) {
   if (!v) return E_INVALIDARG;
   v->vt = VT_EMPTY;
   if (prop == M_INTERFACE_TYPE) { v->vt = VT_UI4; v->v.u32 = 0; }   /* no virtual destructor */
-  else if (prop == M_VERSION) { v->vt = VT_UI4; v->v.u32 = (0u << 16) | 91u; }   /* 0.91 = PPA 0.9.1, checked against ppasysinfo's VERSION by run_tests.sh */
+  else if (prop == M_VERSION) { v->vt = VT_UI4; v->v.u32 = (0u << 16) | 92u; }   /* 0.92 = PPA 0.9.2, checked against ppasysinfo's VERSION by run_tests.sh */
   return S_OK;
 }
