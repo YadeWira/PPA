@@ -207,7 +207,7 @@ def expected(ddir, name):
     seg = j['size'].to_bytes(4, 'little') + stream
     parts = [('sub0', open(os.path.join(ddir, name + '.sub0'), 'rb').read())]
     for s in j['streams']:
-        if s.get('mode_name') == 'static' or s.get('mode') == 4:
+        if s.get('mode_name') == 'static' or s.get('mode') == 4 or (FASTRUN and s.get('mode') == 3):
             k = s['index']
             filt = open(os.path.join(ddir, '%s.img%d.filt' % (name, k)), 'rb').read()
             plain = open(os.path.join(ddir, '%s.z%d.plain' % (name, k)), 'rb').read()
@@ -226,10 +226,12 @@ def need(j, seg, parts):
         if im:
             widest = max(widest, im['width'] * max(1, im['bpp']))
     hw = 1335600 + 64 + 8 * len(j['chunks']) + 24 * len(j['streams']) + 2 * j['n_subs'] + 5 * (widest + 16)
+    if FASTRUN:
+        hw += 640000 + 29 * (widest + 16)
     big = 0
     for p in parts[1:]:
         big = max(big, len(p[1]))
-    mb = len(seg) + len(parts[0][1]) + big + 320 * 256 * 9 + 640 + 1 + big // 2
+    mb = len(seg) + len(parts[0][1]) + 2 * big + 320 * 256 * 9 + 640 + 1
     return hw, mb
 
 
@@ -262,18 +264,39 @@ def compare(name, out, parts):
     return res
 
 
+FASTRUN = False
+MAIN_MARK = '# ---------------------------------------------------------------- the test main'
+
+
+def with_fast(src):
+    """ppa3's: FAST = 1, fast.zl before the test main"""
+    fz = open(os.path.join(os.path.dirname(SRC), 'fast.zl')).read()
+    src = src.replace('\nFAST = 0 ', '\nFAST = 1 ', 1)
+    i = src.index(MAIN_MARK)
+    return src[:i] + fz + '\n\n' + src[i:]
+
+
 def lenient(src):
     return src.replace('\nLENIENT = 0', '\nLENIENT = 1', 1)
 
 
 def main():
     import time
+    global FASTRUN
     args = sys.argv[1:]
+    if '--fast' in args:
+        args.remove('--fast')
+        FASTRUN = True
     mode = args[0]
     src = lenient(open(SRC).read())
+    if FASTRUN:
+        src = with_fast(src)
     if mode == 'size':
         import zpaqlc
-        cfg, size, c = zpaqlc.compile_source(open(SRC).read(), 'ppa', '$3', '$4', opt=3)
+        s0 = open(SRC).read()
+        if FASTRUN:
+            s0 = with_fast(s0)
+        cfg, size, c = zpaqlc.compile_source(s0, 'ppa', '$3', '$4', opt=3)
         print('PCOMP %d bytes, %d H words of arrays and variables' % (size, c.hwords))
         return
     ddir = args[1]

@@ -1,4 +1,4 @@
-# PPA: the zpaq-std plugin, codecs `ppa1` and `ppa2`
+# PPA: the zpaq-std plugin, codecs `ppa1`, `ppa2` and `ppa3`
 
 PPA (https://github.com/YadeWira/PPA), commit `@COMMIT@`@TAG@. Only the
 sources the plugin is built from, made by `tools/zpaqstd_tarball.sh`; the
@@ -12,12 +12,13 @@ carries).
 
 ## The codecs
 
-Two codecs, indexes 0 and 1 of `zpaqstd_codecs_v1`, ABI 1:
+Three codecs, indexes 0 to 2 of `zpaqstd_codecs_v1`, ABI 1:
 
 | index | codec | takes | stream | ZPAQL |
 |---|---|---|---|---|
 | 0 | `ppa1` | PNG, APNG, MNG (no JNG, no MNG holding one) whose every image is 8-bit gray, gray+alpha, RGB or RGBA (Adam7 too), up to 7 MiB of filtered image a file | PPA's codec stream version 2, every image with the static model; streams PPA cannot rebuild kept as bytes | `PPA1_ZPAQL` (`pas/plugin/ppa1zpaql.inc`), @PCOMP@ bytes, `comp 0 0 $3 $4 0` |
 | 1 | `ppa2` | a JNG, or an MNG holding one (from 0.9.0): its JPEGs (JDAT, JDAA) 8-bit, Huffman, sequential or progressive, no DNL, their restarts where the DRI says, at most 256 scans; its other images as `ppa1`'s; a JNG's alpha in IDAT of 8 bits (other depths go as bytes); the same 7 MiB, a JPEG weighing 64 bytes a block | the same stream, each JPEG as PJA's codec stream version 7 of its model 0 with no parts (`pjacodec.Compress`, verified) | `PPA2_ZPAQL` (`pas/plugin/ppa2zpaql.inc`), @PCOMP2@ bytes, `comp 0 0 $3 $4 0`: `ppa1`'s decoder with PJA's `pja78` JPEG decoder inside (`vendor/pja/pas/plugin/zpaql`, PJA commit `19335a9`, `NOARITH = 1`: no arithmetic coder, which a JNG never has), the JPEG decoded into M, where the file's chunks take it from |
+| 2 | `ppa3` | what `ppa1` takes (from 0.9.2) | the same stream, each image with the static model or PPA's fast one (`ppafast`), whichever codes `ChooseModel`'s sample smaller (`ppacodec.MODEL_SMALLER`): drawings and screenshots 20 to 24% smaller than `ppa1`, photographs about 5% | `PPA3_ZPAQL` (`pas/plugin/ppa3zpaql.inc`), @PCOMP3@ bytes, `comp 0 0 $3 $4 0`: `ppa1`'s decoder with the fast model's (`fast.zl`) inside; its H adds 29 lines of (width + 4) * channels words for an image of the fast model, its M the image's pixels |
 
 - `query(ZS_QUERY_ZPAQL_ARGS)` gives `$3 | $4 << 8` (log2 of H in words and of
   M in bytes) exactly as the decoder needs them for that stream; one word of
@@ -37,12 +38,15 @@ Two codecs, indexes 0 and 1 of `zpaqstd_codecs_v1`, ABI 1:
   last.
 - `ppa1` is frozen once published: its stream, what it takes and its ZPAQL
   byte for byte. A change to any is a new codec name; `ppa1` stays in the
-  plugin to read. So is `ppa2` from 0.9.0.
+  plugin to read. So is `ppa2` from 0.9.0, and `ppa3` from 0.9.2.
 - Detection: `ppa1` says 2 for a JNG or an MNG holding one, `ppa2` 1 when
   it takes it (2 when not, 0 for anything outside the PNG family); `-sa`
   asks `ppa1` first. Queries and the card as `ppa1`'s; its H adds each
   JPEG's words in PJA's decoder (`pjazpaqlargs.ZpaqlWords7` less PJA's
   static words), its M each JPEG's bytes.
+- `ppa3`'s ZPAQL is made by `tools/zpaql/gen_ppadec.py` from `model.zl`
+  with `FAST = 1`, `fast.zl` (PPA's fast model, `ppafast.pas` and
+  `ppafastc.c`, the same arithmetic), `deflate.zl` and `ppadec.zl`.
 - `ppa2`'s ZPAQL is made by `tools/zpaql/gen_ppadec.py` from PPA's sources
   (`model.zl` with `JNG = 1`, `deflate.zl`, `jngdec.zl`, `ppadec.zl`) and
   PJA's (`pjadec.zl`, `consts.zl`, `model.zl`, `model7.zl`, `huff.zl`,

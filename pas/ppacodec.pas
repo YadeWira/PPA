@@ -108,6 +108,11 @@ const
   { the Adam7 model (ppamodel.CodeImageAdam): an interlaced image of 8- or
     16-bit samples, from stream version 7 }
   MODE_ADAM = 5;
+  { Compress's model for the zpaq-std plugin's ppa3: each image the static
+    model or the fast one, whichever codes ChooseModel's sample smaller
+    (never the slow one; an image neither takes goes as the slow one would,
+    which ppa3 refuses) }
+  MODEL_SMALLER = -2;
   MODE_NAMES: array[MODE_BYTES..MODE_ADAM] of string = ('bytes', 'slow model', 'JPEG (PJA)', 'fast model',
     'static model', 'Adam7 model');
 
@@ -430,13 +435,14 @@ end;
   more than STATIC_LOSS percent larger than the fast one (drawings); then
   the slow one if it is SLOW_GAIN percent smaller than the fast one, else
   the fast one. Photographs take the static model. }
-function ChooseModel(var px: TPixels; level: Integer; adam: Boolean; maxVersion: Integer): Integer;
+function ChooseModel(var px: TPixels; level: Integer; adam: Boolean; maxVersion: Integer;
+  smaller: Boolean = False): Integer;
 var y0, rows, rb, h: SizeInt; e: TArithEncoder; sStatic, sFast, sSlow: SizeInt; slow: Boolean;
 begin
   Result := MODE_FAST;
   rb := px.passes[0].rowBytes; h := px.passes[0].height;
   if (rb = 0) or (h = 0) then Exit;
-  slow := level >= LEVEL_DEFAULT;
+  slow := (level >= LEVEL_DEFAULT) and not smaller;
   if Length(px.passes) <> 1 then begin
     { interlaced: no band to take, the whole image or nothing }
     if FilteredSize(px) > INTERLACED_TRY_BYTES then Exit(MODE_STATIC);
@@ -448,6 +454,11 @@ begin
   end;
   e.Init; CodeImageFast(px, y0, rows, @e, nil); sFast := Length(e.Finish);
   { a small image: its tables would weigh, and its time does not matter }
+  if smaller then begin
+    { MODEL_SMALLER: whichever is smaller, whatever the image's size }
+    if Length(EncodeImageStatic(px, y0, rows)) <= sFast then Result := MODE_STATIC;
+    Exit;
+  end;
   if FilteredSize(px) >= STATIC_MIN_BYTES then begin
     sStatic := Length(EncodeImageStatic(px, y0, rows));
     if Int64(sStatic) * 100 <= Int64(sFast) * (100 + STATIC_LOSS[level]) then Exit(MODE_STATIC);
@@ -509,7 +520,7 @@ end;
 function PlanImage(const p: TPng; s: SizeInt; model, maxVersion, threads, level: Integer; out plan: TStreamPlan): Boolean;
 var info: TImageInfo; a: TBytes; adam: Boolean;
 begin
-  if model < 0 then model := TestModel;
+  if model = -1 then model := TestModel;
   Result := False;
   plan := Default(TStreamPlan);
   plan.mode := MODE_BYTES;
@@ -527,7 +538,10 @@ begin
   if RecipeVersion(plan.recipe) > maxVersion then Exit;
   { a model given takes every image it can (ChooseModel's trials skipped) }
   adam := (maxVersion >= ADAM_VERSION) and AdamFits(plan.px);
-  if (model = MODE_IMAGE) or ((model in [MODE_FAST, MODE_STATIC]) and FastEligible(info)) or
+  if model = MODEL_SMALLER then begin
+    if FastEligible(info) then plan.mode := ChooseModel(plan.px, LEVEL_FASTEST, False, maxVersion, True)
+    else plan.mode := MODE_IMAGE;
+  end else if (model = MODE_IMAGE) or ((model in [MODE_FAST, MODE_STATIC]) and FastEligible(info)) or
      ((model = MODE_ADAM) and adam) then
     plan.mode := model
   else if (level <> LEVEL_MAX) and FastEligible(info) then plan.mode := ChooseModel(plan.px, level, adam, maxVersion)
@@ -796,7 +810,8 @@ begin
       plans[s].z := Default(TZStream);
       grew := True;
     end;
-  if model >= 0 then begin
+  { MODEL_SMALLER (ppa3) is a model given as well }
+  if (model >= 0) or (model = MODEL_SMALLER) then begin
     for s := 0 to High(p.streams) do
       if (plans[s].mode in IMAGE_MODES) and ((coded[s] > Int64(Length(p.streams[s].data)) * 5 div 4 + 4096) or
           ((Length(p.streams[s].data) >= 65536) and (coded[s] >= Length(p.streams[s].data)))) then begin
@@ -824,11 +839,12 @@ begin
       SetLength(jpegLens, Length(jpegLens) + 1);
       jpegLens[High(jpegLens)] := Length(plans[s].jpeg);
     end;
-  if (model >= 0) and not KeepGivenModel then begin
+  if ((model >= 0) or (model = MODEL_SMALLER)) and not KeepGivenModel then begin
     drop := nil; SetLength(drop, Length(p.streams));
     anyDrop := False;
     for s := 0 to High(p.streams) do
-      if (plans[s].mode = model) and (coded[s] >= Length(p.streams[s].data)) then begin
+      if ((plans[s].mode = model) or ((model = MODEL_SMALLER) and (plans[s].mode in [MODE_STATIC, MODE_FAST]))) and
+         (coded[s] >= Length(p.streams[s].data)) then begin
         drop[s] := True; anyDrop := True;
       end;
     if anyDrop then begin

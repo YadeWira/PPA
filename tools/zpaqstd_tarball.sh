@@ -16,12 +16,14 @@ trap 'rm -rf "$W"' EXIT
 mkdir -p "$W/$NAME" "$OUT"
 # the plugin's sources: PPA's units and C, the plugin, PJA's vendored codec,
 # libdeflate's compressor, zopfli's deflate and zlib-ng's (ppacodec links them, though
-# ppa1 and ppa2 write version 2)
+# ppa1, ppa2 and ppa3 write version 2)
 git archive "$C" LICENSE NOTICE pas/build_c.sh pas/plugin vendor/pja vendor/libdeflate vendor/zopfli vendor/zlib-ng \
   $(git ls-tree --name-only "$C" pas/ | grep -E '\.(pas|c|h|inc)$') | tar -x -C "$W/$NAME"
 PCOMP=$(git show "$C:pas/plugin/ppa1zpaql.inc" | grep -o '[0-9,]* bytes of PCOMP' | head -1 | cut -d' ' -f1 || true)
 PCOMP2=$(git show "$C:pas/plugin/ppa2zpaql.inc" 2>/dev/null | grep -o '[0-9,]* bytes of PCOMP' | head -1 | cut -d' ' -f1 || true)
+PCOMP3=$(git show "$C:pas/plugin/ppa3zpaql.inc" 2>/dev/null | grep -o '[0-9,]* bytes of PCOMP' | head -1 | cut -d' ' -f1 || true)
 sed -e "s/@COMMIT@/$C/" -e "s/@TAG@/${TAG:+ (tag \`$TAG\`)}/" -e "s/@PCOMP@/${PCOMP:-?}/" -e "s/@PCOMP2@/${PCOMP2:-?}/" \
+  -e "s/@PCOMP3@/${PCOMP3:-?}/" \
   "$W/$NAME/pas/plugin/VENDOR.md" > "$W/$NAME/VENDOR.md"
 rm "$W/$NAME/pas/plugin/VENDOR.md"
 (cd "$W/$NAME" && find . -type f ! -name SHA256SUMS | sort | sed 's|^\./||' | xargs sha256sum > SHA256SUMS)

@@ -153,7 +153,13 @@ def main():
     p = first
     for s in range(nstreams):
         st = stm + s * STREAMREC
-        if H[st + 3] == MODE_STATIC:
+        if FAST:
+            if H[st + 3] == MODE_STATIC or H[st + 3] == MODE_FAST:
+                H[st + 17] = p
+                p += H[st + 16]
+                if p < first:
+                    error()
+        elif H[st + 3] == MODE_STATIC:
             H[st + 17] = p
             p += H[st + 16]
             if p < first:
@@ -162,7 +168,10 @@ def main():
     if JNG:
         p = jpegs(p)
     for s in range(nstreams):
-        if H[stm + s * STREAMREC + 3] == MODE_STATIC:
+        if FAST:
+            if H[stm + s * STREAMREC + 3] == MODE_STATIC or H[stm + s * STREAMREC + 3] == MODE_FAST:
+                rebuild(s, p)
+        elif H[stm + s * STREAMREC + 3] == MODE_STATIC:
             rebuild(s, p)
     outn = 0
     compose()

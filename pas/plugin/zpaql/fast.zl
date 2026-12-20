@@ -1,0 +1,588 @@
+"""PPA's fast model (ppafast) for ZPAQL: ppa3's decoder of an image stream of
+mode 3 (MODE_FAST), in ppa1's decoder (model.zl with FAST = 1).
+
+    decodefast(s, dst)   image stream s, band by band: each band its own
+                         model (ppafast.CodeImageFast), its lines' filters
+                         and pixels decoded, the pixels into M after the
+                         plain bytes (the match model reads them back), each
+                         line filtered again into M[dst ..]; returns the
+                         plain length (the filtered lines and the pixels'
+                         tail)
+
+ppafast.PascalFastRow, the same arithmetic: eight predictors blended by
+their errors around, the residual's decisions from counters mixed (zero or
+not with an APM; a second guess; the sign; the magnitude's class and bits),
+a match model over the band's pixels. A counter is one word, p | n << 16.
+
+Memory.
+  H: the arrays below (FAST_WORDS), and from the heap for the widest line
+     (rs = (w + 4) * channels): 3 * rs pixels, 2 * rs residuals and
+     24 * rs predictors' errors.
+  M: the image's pixels (its filtered size less one byte a line) after the
+     plain bytes.
+"""
+
+F_PAD = 2
+F_HS = 14                # 32 - H_BITS (18)
+F_CS = 16                # 32 - C_BITS (16)
+F_QT = 4
+F_QEB = 1
+F_WLIM = 131071
+F_FLIM = 30              # the filters' counters' limit
+
+FNZM = array(10000)      # [4][625][4]
+FQD = array(160)         # [4][10][4]
+FQS = array(2500)        # [4][625]
+FNS = array(2500)        # [4][625]
+FNCL = array(5000)       # [2][4][625]
+FCLS = array(512)        # [4][16][8]
+FMANT = array(512)       # [4][16][8]
+FLOW = array(256)        # [4][8][8]
+FW = array(2560)         # the mixers' weights: [mz, mq, mc0, mc1][128][5]
+FAPM = array(16896)      # their APMs: [4][128][33]
+FH = array(262144)       # the hashed counters
+FCT = array(65536)       # each exact neighbourhood's last value + 1
+FMT = array(262144)      # the match model's positions + 1
+FFLT = array(48)         # the filters' counters: [6][8]
+INVSQ = array(1024)
+Q3 = array(512)
+FPR = array(8)
+FCP = array(8)
+
+fmptr = 0                # the match model: where the match reads, its length
+fmlen = 0
+fprevf = 5               # the line before's filter
+fpx = 0                  # the lines' buffers in H
+ffe = 0
+fpe = 0
+fdata = 0                # the image's pixels in M
+
+def ftables():
+    """ppafast's INVSQ and Q3"""
+    for e in range(1024):
+        v = 131068 // ((e + 2) * (e + 2))
+        if v < 1:
+            v = 1
+        INVSQ[e] = v
+    for e in range(512):
+        v = 2
+        if e >= 256:
+            # e - 512: -256 .. -1; below -2 (index 509 and down) 0, -2 and -1 1
+            if e < 510:
+                v = 0
+            else:
+                v = 1
+        elif e > 2:
+            v = 4
+        elif e > 0:
+            v = 3
+        Q3[e] = v
+
+def fclamp(v, lo, hi):
+    if slt(v, lo):
+        return lo
+    if sgt(v, hi):
+        return hi
+    return v
+
+def fcupd(a, bit, lim):
+    """the C's cupd: p toward the target by RECIP[n] / 65536 of the way, the product's floor"""
+    w = H[a]
+    p = w & 65535
+    n = w >> 16
+    if bit:
+        p = p + (((65535 - p) * RECIP[n]) >> 16)
+    else:
+        p = p - ((((p - 1) * RECIP[n]) + 65535) >> 16)
+    if n < lim:
+        n += 1
+    H[a] = p | (n << 16)
+
+def fmix(mx, apm, a0, a1, a2, a3, sel):
+    """MixBit: four counters (a2, a3 0: MixBit2, two) and the bias, the weights row sel of mixer mx"""
+    s0 = STR[(H[a0] & 65535) >> 4]
+    s1 = STR[(H[a1] & 65535) >> 4]
+    s2 = 0
+    s3 = 0
+    wb = base(FW) + (mx * 128 + sel) * 5
+    if a2:
+        s2 = STR[(H[a2] & 65535) >> 4]
+        s3 = STR[(H[a3] & 65535) >> 4]
+        dot = sar(H[wb] * s0 + H[wb + 1] * s1 + H[wb + 2] * s2 + H[wb + 3] * s3 + H[wb + 4] * 256, 16)
+    else:
+        dot = sar(H[wb] * s0 + H[wb + 1] * s1 + H[wb + 4] * 256, 16)
+    dot = fclamp(dot, -2047, 2047)
+    p = SQ[dot + 2048]
+    pf = p
+    lo = 0
+    wt = 0
+    ab = 0
+    if apm:
+        lo = (dot + 2048) >> 7
+        wt = (dot + 2048) & 127
+        ab = base(FAPM) + (mx * 128 + sel) * 33
+        pf = (p + 3 * ((H[ab + lo] * (128 - wt) + H[ab + lo + 1] * wt) >> 7)) >> 2
+    pf = fclamp(pf, 32, 65503)
+    bit = decode(pf)
+    err = sar((bit << 16) - p, 4)
+    H[wb] = fclamp(H[wb] + sar(s0 * err, 10), -F_WLIM, F_WLIM)
+    H[wb + 1] = fclamp(H[wb + 1] + sar(s1 * err, 10), -F_WLIM, F_WLIM)
+    if a2:
+        H[wb + 2] = fclamp(H[wb + 2] + sar(s2 * err, 10), -F_WLIM, F_WLIM)
+        H[wb + 3] = fclamp(H[wb + 3] + sar(s3 * err, 10), -F_WLIM, F_WLIM)
+    H[wb + 4] = fclamp(H[wb + 4] + sar(256 * err, 10), -F_WLIM, F_WLIM)
+    fcupd(a0, bit, 255)
+    fcupd(a1, bit, 255)
+    if a2:
+        fcupd(a2, bit, 255)
+        fcupd(a3, bit, 255)
+    if apm:
+        ai = ab + lo + (wt >> 6)
+        g = 0
+        if bit:
+            g = 65535
+        H[ai] = H[ai] + sar(g - H[ai], 6)
+    return bit
+
+def fone(a):
+    """OneBit: one counter, limit 60"""
+    bit = decode(fclamp(H[a] & 65535, 32, 65503))
+    fcupd(a, bit, 60)
+    return bit
+
+def ffold(e):
+    if slt(e, -128):
+        return e + 256
+    if sgt(e, 127):
+        return e - 256
+    return e
+
+def fhsh(a):
+    a = a * 0x9E3779B1
+    return a ^ (a >> 15)
+
+def fhc(h, add, mul):
+    """the hashed counter ((h + add) * mul) >> 14"""
+    return base(FH) + (((h + add) * mul) >> F_HS)
+
+def mulhi32(a, b):
+    """the high word of the 64-bit product a * b"""
+    a0 = a & 65535
+    a1 = a >> 16
+    b0 = b & 65535
+    b1 = b >> 16
+    lo = a0 * b0
+    m1 = a1 * b0
+    m2 = a0 * b1
+    c = ((lo >> 16) + (m1 & 65535) + (m2 & 65535)) >> 16
+    return a1 * b1 + (m1 >> 16) + (m2 >> 16) + c
+
+def finit():
+    """InitModel, InitTables, InitApm: a band's fresh model"""
+    global fmptr, fmlen
+    a = base(FNZM)
+    for i in range(10000):
+        H[a + i] = 32768
+    a = base(FQD)
+    for i in range(160):
+        H[a + i] = 32768
+    a = base(FQS)
+    for i in range(2500):
+        H[a + i] = 32768
+    a = base(FNS)
+    for i in range(2500):
+        H[a + i] = 32768
+    a = base(FNCL)
+    for i in range(5000):
+        H[a + i] = 32768
+    a = base(FCLS)
+    for i in range(512):
+        H[a + i] = 32768
+    a = base(FMANT)
+    for i in range(512):
+        H[a + i] = 32768
+    a = base(FLOW)
+    for i in range(256):
+        H[a + i] = 32768
+    a = base(FW)
+    for i in range(512):
+        H[a] = 16384
+        H[a + 1] = 16384
+        H[a + 2] = 16384
+        H[a + 3] = 16384
+        H[a + 4] = 0
+        a += 5
+    a = base(FAPM)
+    for i in range(512):
+        for k in range(33):
+            H[a + k] = SQ[fclamp((k - 16) * 128, -2048, 2047) + 2048]
+        a += 33
+    a = base(FH)
+    for i in range(262144):
+        H[a + i] = 32768
+    a = base(FCT)
+    for i in range(65536):
+        H[a + i] = 0
+    a = base(FMT)
+    for i in range(262144):
+        H[a + i] = 0
+    a = base(FFLT)
+    for i in range(48):
+        H[a + i] = 32768
+    fmptr = 0
+    fmlen = 0
+
+def fnewpass(rs):
+    """NewPass: the lines' buffers back to zero"""
+    for i in range(3 * rs):
+        H[fpx + i] = 0
+    for i in range(2 * rs):
+        H[ffe + i] = 0
+    for i in range(24 * rs):
+        H[fpe + i] = 0
+
+def ffilt():
+    """a line's filter: three bits from the counters of the filter before"""
+    global fprevf
+    node = 1
+    for j in range(3):
+        a = base(FFLT) + fprevf * 8 + node
+        w = H[a]
+        p = w & 65535
+        n = w >> 16
+        bit = decode(p)
+        # TAdaptiveBit.Update: the product truncated toward zero
+        if bit:
+            p = p + (((65535 - p) * RECIP[n]) >> 16)
+        else:
+            p = p - (((p - 1) * RECIP[n]) >> 16)
+        if n < F_FLIM:
+            n += 1
+        H[a] = p | (n << 16)
+        node = node * 2 + bit
+    f = node - 8
+    if f > 4:
+        error()
+    fprevf = f
+    return f
+
+def frow(w, nc, y, rowpos, bandstart):
+    """PascalFastRow: line y of the pass or band, its pixels into M[fdata + rowpos ..]"""
+    global fmptr, fmlen
+    rs = (w + 2 * F_PAD) * nc
+    pad = F_PAD * nc
+    cur = fpx + (y % 3) * rs + pad
+    up = fpx + ((y + 2) % 3) * rs + pad
+    up2 = fpx + ((y + 1) % 3) * rs + pad
+    fc = ffe + (y & 1) * rs + pad
+    fu = ffe + ((y + 1) & 1) * rs + pad
+    ec = fpe + ((y % 3) * rs + pad) * 8
+    eu = fpe + (((y + 2) % 3) * rs + pad) * 8
+    eu2 = fpe + (((y + 1) % 3) * rs + pad) * 8
+    if y == 0:
+        up = cur
+        up2 = cur
+    elif y == 1:
+        up2 = up
+    for k in range(2 * nc):
+        H[up + w * nc + k] = H[up + (w - 1) * nc + k % nc]
+    mptr = fmptr
+    mlen = fmlen
+    i = 0
+    for x in range(w):
+        resprev = 0
+        resprev2 = 0
+        xprev = 0
+        for ch in range(nc):
+            chx = ch & 3
+            W = H[cur + i - nc]
+            N = H[up + i]
+            NW = H[up + i - nc]
+            NE = H[up + i + nc]
+            if ch == 0 or ch == 3 or nc < 3:
+                mx = W
+                mn = N
+                if N > W:
+                    mx = N
+                    mn = W
+                FPR[0] = W
+                FPR[1] = N
+                FPR[2] = NE
+                FPR[3] = W + N - NW
+                if NW >= mx:
+                    FPR[4] = mn
+                elif NW <= mn:
+                    FPR[4] = mx
+                else:
+                    FPR[4] = W + N - NW
+                FPR[5] = (W + NE + 1) >> 1
+                FPR[6] = 2 * W - H[cur + i - 2 * nc]
+                FPR[7] = 2 * N - H[up2 + i]
+            else:
+                dW = W - H[cur + i - nc - 1]
+                dN = N - H[up + i - 1]
+                dNW = NW - H[up + i - nc - 1]
+                dNE = NE - H[up + i + nc - 1]
+                dWW = H[cur + i - 2 * nc] - H[cur + i - 2 * nc - 1]
+                dNN = H[up2 + i] - H[up2 + i - 1]
+                mx = dN
+                mn = dW
+                if sgt(dW, dN):
+                    mx = dW
+                    mn = dN
+                FPR[0] = xprev + dW
+                FPR[1] = xprev + dN
+                FPR[2] = xprev + dNE
+                FPR[3] = xprev + dW + dN - dNW
+                if sge(dNW, mx):
+                    FPR[4] = xprev + mn
+                elif sle(dNW, mn):
+                    FPR[4] = xprev + mx
+                else:
+                    FPR[4] = xprev + dW + dN - dNW
+                FPR[5] = xprev + sar(dW + dNE + 1, 1)
+                FPR[6] = xprev + 2 * dW - dWW
+                FPR[7] = xprev + 2 * dN - dNN
+            sw = 0
+            sp = 0
+            pmx = 0
+            pmn = 255
+            e1 = ec + (i - nc) * 8
+            e2 = eu + i * 8
+            e3 = eu + (i - nc) * 8
+            e4 = eu + (i + nc) * 8
+            e5 = ec + (i - 2 * nc) * 8
+            e6 = eu2 + i * 8
+            for k in range(8):
+                e8 = 2 * (H[e1 + k] + H[e2 + k]) + H[e3 + k] + H[e4 + k] + H[e5 + k] + H[e6 + k]
+                if e8 > 1023:
+                    e8 = 1023
+                wt = INVSQ[e8]
+                q = fclamp(FPR[k], 0, 255)
+                FCP[k] = q
+                sw += wt
+                sp += wt * q
+                if q > pmx:
+                    pmx = q
+                if q < pmn:
+                    pmn = q
+            P = (sp + (sw >> 1)) // sw
+            fW = H[fc + i - nc]
+            fN = H[fu + i]
+            fNW = H[fu + i - nc]
+            fNE = H[fu + i + nc]
+            en = sabs(fW) + sabs(fN) + ((sabs(fNW) + sabs(fNE)) >> 1) + (pmx - pmn)
+            if ch != 0:
+                en += 2 * sabs(resprev)
+            if en > 2047:
+                en = 2047
+            eb = EBIN[en]
+            eb4 = eb >> 2
+            sg = Q3[fW & 511] + 5 * Q3[fN & 511] + 25 * Q3[resprev & 511] + 125 * Q3[resprev2 & 511]
+            hx = fhsh(xprev | (((P - xprev) & 511) << 8) | (chx << 17) | (eb4 << 19))
+            hn = (W | (N << 8) | (NE << 16) | (NW << 24)) * 0x9E3779B1 ^ (chx + 1) * 0x85EBCA6B
+            cc = 0
+            if chx > 0:
+                cc = 1
+            sel = eb | (cc << 4)
+            spos = rowpos + i
+            mexp = NONE
+            if mlen > 0:
+                mexp = M[fdata + mptr]
+            mst = 0
+            if mlen != 0:
+                if mexp != P:
+                    mst = 3
+                elif mlen < 16:
+                    mst = 1
+                else:
+                    mst = 2
+            e = 0
+            z = fmix(0, 1, base(FNZM) + (chx * 625 + sg) * 4 + mst, base(FH) + (hx >> F_HS), 0, 0, sel)
+            cslot = base(FCT) + (hn >> F_CS)
+            if z == 0:
+                qq = 0
+                c2 = NONE
+                src2 = 0
+                cs = H[cslot]
+                cv = cs - 1
+                if mst == 3:
+                    c2 = mexp
+                    src2 = 4
+                elif eb > F_QEB:
+                    pass
+                elif cs != 0 and sgt(sabs(cv - P), F_QT):
+                    c2 = cv
+                elif sgt(sabs(W - P), F_QT):
+                    c2 = W
+                    src2 = 1
+                elif sgt(sabs(N - P), F_QT):
+                    c2 = N
+                    src2 = 2
+                elif sgt(sabs(NE - P), F_QT):
+                    c2 = NE
+                    src2 = 3
+                if c2 != NONE:
+                    nz = 0
+                    if cs != 0:
+                        nz = 1
+                    qi = src2 * 2 + nz
+                    qq = fmix(1, 0, base(FQD) + (chx * 10 + qi) * 4 + eb4, base(FQS) + chx * 625 + sg,
+                              fhc(hx, 5, 0x2545F491), fhc(hn, 5, 0x2545F491), qi | (cc << 4))
+                    if qq:
+                        e = ffold(c2 - P)
+                if qq == 0:
+                    sn = fone(base(FNS) + chx * 625 + sg)
+                    kk = 0
+                    for j in range(7):
+                        if j < 2:
+                            t = ((sn << 1) | j) * 0x27D4EB2F + 3
+                            more = fmix(2 + j, 0, base(FNCL) + (j * 4 + chx) * 625 + sg, fhc(hx, t, 0x165667B1), 0, 0, sel)
+                        else:
+                            more = fone(base(FCLS) + (chx * 16 + eb) * 8 + j)
+                        if more == 0:
+                            break
+                        kk += 1
+                    av = 1
+                    j = kk
+                    while j > 0:
+                        j -= 1
+                        if j == kk - 1:
+                            a = base(FMANT) + (chx * 16 + eb) * 8 + kk
+                        else:
+                            a = base(FLOW) + (chx * 8 + kk) * 8 + j
+                        av = av * 2 + fone(a)
+                    e = av
+                    if sn:
+                        e = -av
+            X = (P + e) & 255
+            M[fdata + spos] = X
+            H[cur + i] = X
+            H[cslot] = X + 1
+            er = X - P
+            H[fc + i] = er
+            eo = ec + i * 8
+            for k in range(8):
+                H[eo + k] = sabs(X - FCP[k])
+            if mlen > 0 and mexp == X:
+                mlen += 1
+                mptr += 1
+            else:
+                mlen = 0
+            if spos + 1 - bandstart >= 6:
+                d = fdata + spos
+                lo = M[d - 5] | (M[d - 4] << 8) | (M[d - 3] << 16) | (M[d - 2] << 24)
+                hi = M[d - 1] | (M[d] << 8)
+                # ((hi << 32 | lo) * 0x9E3779B97F4A7C15) >> 46, the product's low 64 bits
+                hw = mulhi32(lo, 0x7F4A7C15) + lo * 0x9E3779B9 + hi * 0x7F4A7C15
+                hh = hw >> 14
+                if mlen == 0:
+                    cand = H[base(FMT) + hh]
+                    if cand > 0 and cand <= spos:
+                        l = 0
+                        while l < 32 and cand - 1 >= bandstart + l and M[fdata + cand - 1 - l] == M[fdata + spos - l]:
+                            l += 1
+                        if l >= 6:
+                            mlen = l
+                            mptr = cand
+                H[base(FMT) + hh] = spos + 1
+            if mlen > 65535:
+                mlen = 65535
+            resprev2 = resprev
+            resprev = er
+            xprev = X
+            i += 1
+    fmptr = mptr
+    fmlen = mlen
+
+def ffilterline(f, cur, prior, o, rb, nc):
+    """ppapixels.FilterLine of the pixels at M[cur ..] (the line above at
+    M[prior ..], NONE: none) into M[o ..]"""
+    for i in range(rb):
+        x = M[cur + i]
+        a = 0
+        if i >= nc:
+            a = M[cur + i - nc]
+        b = 0
+        c = 0
+        if prior != NONE:
+            b = M[prior + i]
+            if i >= nc:
+                c = M[prior + i - nc]
+        if f == 0:
+            v = x
+        elif f == 1:
+            v = x - a
+        elif f == 2:
+            v = x - b
+        elif f == 3:
+            v = x - ((a + b) >> 1)
+        else:
+            pa = sabs(b - c)
+            pb = sabs(a - c)
+            pc = sabs(a + b - c - c)
+            if pa <= pb and pa <= pc:
+                v = x - a
+            elif pb <= pc:
+                v = x - b
+            else:
+                v = x - c
+        M[o + i] = v & 255
+
+def decodefast(s, dst):
+    """image stream s (the fast model) to its plain bytes at M[dst ..]; their length"""
+    global fpx, ffe, fpe, fdata, fprevf, hp
+    st = stm + s * STREAMREC
+    ftables()
+    layout(s)
+    if imdepth != 8 or (imct != 0 and imct != 2 and imct != 4 and imct != 6):
+        error()
+    nc = imnc
+    sz = H[st + 20]
+    mcheck(dst, sz)
+    fdata = dst + sz
+    praw = imfilt - (PLN[npass - 1] + PH[npass - 1])
+    mcheck(fdata, praw)
+    keep = hp
+    rs = (imw + 2 * F_PAD) * nc
+    fpx = alloc(3 * rs)
+    ffe = alloc(2 * rs)
+    fpe = alloc(24 * rs)
+    r = bandrows()
+    sub = H[st + 18]
+    for j in range(H[st + 19]):
+        first = H[subpos + sub + j]
+        ln = H[sublen + sub + j]
+        dinit(first, first + ln)
+        finit()
+        fprevf = 5
+        for pi in range(npass):
+            rb = PRB[pi]
+            y0 = 0
+            y1 = PH[pi]
+            if npass == 1:
+                y0 = j * r
+                if y0 + r < y1:
+                    y1 = y0 + r
+            first0 = PPL[pi] - PLN[pi]
+            if rb > 0:
+                fnewpass((PW[pi] + 2 * F_PAD) * nc)
+            for y in range(y0, y1):
+                f = ffilt()
+                o = dst + PPL[pi] + y * (rb + 1)
+                M[o] = f
+                if rb == 0:
+                    continue
+                row = first0 + y * rb
+                frow(PW[pi], nc, y - y0, row, first0 + y0 * rb)
+                prior = NONE
+                if y > 0:
+                    prior = fdata + row - rb
+                ffilterline(f, fdata + row, prior, o + 1, rb, nc)
+    # the pixels' tail
+    t = H[st + 14]
+    o = dst + imfilt
+    for i in range(H[st + 15]):
+        M[o + i] = M[t + i]
+    hp = keep
+    return sz

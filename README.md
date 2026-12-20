@@ -179,18 +179,20 @@ is a C API (`ppa.h`) for any program, also for loose deflate streams (a
 PDF's, a ZIP's): their bytes and a recipe, and back bit for bit
 (`ppa_deflate_*`).
 
-**[zpaq-std](https://github.com/YadeWira/zpaq-std)**: PPA's plugin has two
+**[zpaq-std](https://github.com/YadeWira/zpaq-std)**: PPA's plugin has three
 codecs. `ppa1`: PNG, APNG and MNG whose images take PPA's static model
 (8-bit gray, gray and alpha, RGB, RGBA), up to 7 MiB of image a file.
 `ppa2` (from 0.9.0): a JNG, or an MNG holding one, its JPEGs through PJA's
-model. Each block carries a ZPAQL decoder (19 KB, `ppa2`'s 51 KB), so any
-zpaq extracts it, even without the plugin. With `-m5`, 20 photos come to
+model. `ppa3` (from 0.9.2): what `ppa1` takes up to 6 MiB, each image with
+the static or the fast model, whichever is smaller: drawings 20 to 24%
+smaller than `ppa1`. Each block carries a ZPAQL decoder (19 KB, `ppa2`'s
+51 KB, `ppa3`'s 27 KB), so any zpaq extracts it, even without the plugin. With `-m5`, 20 photos come to
 66.17% of their size against 96.31% without it ([details][wPlugin]).
 zpaq-std ships it in its extra-codecs zip since 2.9.0, as a stable codec
 since 2.24.0:
 
 ```sh
-zpaq-std a images.zpaq images/ -sa -m5     # -sa:ppa for ppa1 alone; -rcmd for what it refuses
+zpaq-std a images.zpaq images/ -sa -m5     # -sa:ppa1 for ppa1 alone; -rcmd for what it refuses
 ```
 
 ## Reporting a bug

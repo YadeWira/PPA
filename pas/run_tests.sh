@@ -234,7 +234,7 @@ $FPC -O3 -dPPA_FAST -dPJA_FAST -Fu"$PAS" -Fi"$PAS" -Fu"$PPA/vendor/pja/pas" -Fi"
 # the samples inside the binary (ppa selftest) are this code's .ppa
 python3 "$PPA/tools/gen_selftest.py" --check "$OUT/ppa"
 
-echo "== the zpaq-std plugin (codecs ppa1 and ppa2): their ZPAQL decoders, the query's memory, the library"
+echo "== the zpaq-std plugin (codecs ppa1, ppa2 and ppa3): their ZPAQL decoders, the query's memory, the library"
 # the decoder compiled from pas/plugin/zpaql/ is the .inc's; zpaqlc's own tests
 python3 "$PPA/tools/zpaql/gen_ppadec.py" --check
 python3 "$PPA/tools/zpaql/test_zpaqlc.py" | tail -1
@@ -258,5 +258,14 @@ python3 "$PAS/tests/probe_plugin.py" "$OUT/ppa_plugin.so" --need-refusals "$PPA/
 for d in "${dirs[@]}"; do python3 "$PAS/tests/probe_plugin.py" "$OUT/ppa_plugin.so" "$d" | tail -1; done
 # ppa2: the JNGs and the MNGs holding one, through the plugin and its ZPAQL
 python3 "$PAS/tests/probe_ppa2.py" "$OUT/ppa_plugin.so" "$PPA"/tests/png/*.jng "$PPA"/tests/jng/* --vm 2
+# ppa3: the files ppa1 takes, each image static or fast, through the plugin
+# and its ZPAQL; the fast model's ZPAQL against PPA's own decoder, image by
+# image (dump_streams with every image of the fast model)
+python3 "$PAS/tests/probe_ppa3.py" "$OUT/ppa_plugin.so" "$PPA"/tests/png/{gray8,rgb8,rgba8,interlaced,idat_split,apng3,bad_crc_trailer}.png --vm 3
+$FPC -O2 -Fu"$PAS" -Fi"$PAS" -Fu"$PPA/vendor/pja/pas" -Fi"$PPA/vendor/pja/pas" -Fo"$OUT/c" -FU"$OUT" -FE"$OUT" \
+  "$PAS/tests/dump_streams.pas" > "$OUT/fpc.log" 2>&1 || { cat "$OUT/fpc.log"; exit 1; }
+rm -rf "$OUT/dumpfast"
+PPA_DUMP_MODEL=fast "$OUT/dump_streams" "$OUT/dumpfast" "$PPA"/tests/png/{gray8,rgb8,rgba8,interlaced,apng3}.png | tail -1 | cut -c1-80
+python3 "$PPA/tools/zpaql/test_model_zl.py" py "$OUT/dumpfast" --fast | tail -1
 
 echo "all green"

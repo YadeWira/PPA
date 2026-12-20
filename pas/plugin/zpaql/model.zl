@@ -78,6 +78,7 @@ E_STEP = 1069547520      # e^(-1/256) * 2^30, rounded
 MODEL_WORDS = 1315511
 LENIENT = 0              # the test main: image streams of other modes skipped, not error()
 JNG = 0                  # 1 in ppa2 (gen_ppadec.py): a JNG's JPEG through PJA's decoder
+FAST = 0                 # 1 in ppa3 (gen_ppadec.py): image streams of the fast model too (fast.zl)
 
 SQ = array(4096)         # squash at x = -2048 .. 2047: 16-bit probabilities
 STR = array(4096)        # stretch of a 12-bit probability (two's complement)
@@ -745,7 +746,10 @@ def decodesub0(dst):
             layout(s)
             if mode != MODE_IMAGE and (imdepth != 8 or imct == 3):
                 error()
-            if mode != MODE_STATIC and LENIENT == 0:
+            if FAST:
+                if mode != MODE_STATIC and mode != MODE_FAST and LENIENT == 0:
+                    error()
+            elif mode != MODE_STATIC and LENIENT == 0:
                 error()
             sz = imfilt + H[st + 15]
             if sz < imfilt:
@@ -1009,9 +1013,12 @@ def filterline(f, cur, prior, o, rb, nc):
                 M[o + i] = H[cur + i] - c
 
 def decodeimage(s, dst):
-    """image stream s (static) to its plain bytes at M[dst ..]; their length"""
+    """image stream s (static; in ppa3 fast too) to its plain bytes at M[dst ..]; their length"""
     global ringpx, ringfe, prevrow, ringw, hp
     st = stm + s * STREAMREC
+    if FAST:
+        if H[st + 3] == MODE_FAST:
+            return decodefast(s, dst)
     if H[st + 3] != MODE_STATIC:
         error()
     layout(s)
@@ -1053,7 +1060,8 @@ def main():
         out(M[sub0dst + i])
     dst = sub0dst + sub0len
     for s in range(nstreams):
-        if H[stm + s * STREAMREC + 3] == MODE_STATIC:
+        md = H[stm + s * STREAMREC + 3]
+        if md == MODE_STATIC or (FAST and md == MODE_FAST):
             n = decodeimage(s, dst)
             for i in range(n):
                 out(M[dst + i])

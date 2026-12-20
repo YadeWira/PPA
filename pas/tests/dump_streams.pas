@@ -363,7 +363,9 @@ begin
         try ParseStream(st2, P2, sub0, byteOff); except P2 := Default(TParsed); end;
       end;
     end;
-    TestModel := MODE_STATIC;
+    { PPA_DUMP_MODEL=fast: every image the fast model can take with it
+      instead (ppa3's ZPAQL decoder's check) }
+    if GetEnvironmentVariable('PPA_DUMP_MODEL') = 'fast' then TestModel := MODE_FAST else TestModel := MODE_STATIC;
     SetC(True);
     if not Compress(d, st, why, stats, True, 1) then begin
       L.Add('  "taken": false, "why": ' + JS(why));

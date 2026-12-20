@@ -8,6 +8,9 @@ must give back its file byte for byte.
     test_ppadec.py jit   DUMPDIR [NAME ...] --zr RUNNER [--orig DIR] [--max-plain N]
     test_ppadec.py args  DUMPDIR [NAME ...]
 
+    --fast: ppa3's decoder (pas/plugin/ppa3zpaql.inc), on dumps made with
+    PPA_DUMP_MODEL=fast (each image stream of the fast model)
+
 DUMPDIR holds pas/tests/dump_streams' output (NAME.stream, NAME.json and,
 for each static image stream s, its bands' first parts NAME.s<s>.b<j>.meta).
 A segment is what zpaq-std makes of a file: the original size (u32,
@@ -44,6 +47,8 @@ sys.path.insert(0, HERE)
 import gen_ppadec
 
 SETS = '/mnt/IA_LAB/agentes/ppa/sets'
+FAST = False
+IMG_MODES = (4,)
 
 
 def lg(n):
@@ -60,11 +65,11 @@ def zwords(ml, wb):
 def taken(j):
     """the codec takes it: each stream static or kept as bytes, one image at least"""
     ss = j['streams']
-    return bool(j.get('taken')) and all(s['mode'] in (0, 4) for s in ss) and any(s['mode'] == 4 for s in ss)
+    return bool(j.get('taken')) and all(s['mode'] in (0,) + IMG_MODES for s in ss) and any(s['mode'] in IMG_MODES for s in ss)
 
 
 def plain_total(j):
-    return sum(s['zlib']['plain_len'] for s in j['streams'] if s['mode'] == 4)
+    return sum(s['zlib']['plain_len'] for s in j['streams'] if s['mode'] in IMG_MODES)
 
 
 def needs(ddir, name, j, seglen, static_words):
@@ -74,9 +79,15 @@ def needs(ddir, name, j, seglen, static_words):
     m = seglen + os.path.getsize(os.path.join(ddir, name + '.sub0'))
     mx = 0
     for s in j['streams']:
-        if s['mode'] != 4:
+        if s['mode'] not in IMG_MODES:
             continue
         im, z = s['image'], s['zlib']
+        if s['mode'] == 3:
+            # fast.zl: 29 lines of (width + 4) * channels; the pixels after the plain bytes
+            hx = max(hx, 29 * (im['width'] + 4) * im['bpp'], zwords(z['mem_level'], z['window_bits']))
+            m += s['length']
+            mx = max(mx, z['plain_len'] + im['pix_bytes'])
+            continue
         hx = max(hx, 5 * (im['width'] + 4) * im['bpp'], zwords(z['mem_level'], z['window_bits']))
         m += s['length']
         first = 0
@@ -107,13 +118,22 @@ class Case:
         self.args = [lg(len(self.seg)), lg(len(self.want)), self.ph, self.pm]
 
 
+def inc_path():
+    return gen_ppadec.INC3 if FAST else gen_ppadec.INC
+
+
+def inc_prefix():
+    return 'PPA3' if FAST else 'PPA1'
+
+
 def config():
-    return gen_ppadec.config_of_inc(open(gen_ppadec.INC).read())
+    t = open(inc_path()).read().replace('  PPA3_ZPAQL: AnsiString =', '  PPA1_ZPAQL: AnsiString =')
+    return gen_ppadec.config_of_inc(t)
 
 
 def static_words():
-    t = open(gen_ppadec.INC).read()
-    return int(t.split('PPA1_ZPAQL_STATIC_WORDS = ')[1].split(';')[0])
+    t = open(inc_path()).read()
+    return int(t.split(inc_prefix() + '_ZPAQL_STATIC_WORDS = ')[1].split(';')[0])
 
 
 def describe(got, want):
@@ -135,7 +155,7 @@ def run_vm(cfg, c):
 
 def run_py(c):
     import test_model_zl
-    src = gen_ppadec.source()
+    src = gen_ppadec.source(fast=FAST)
     # H and M as the query sizes them (the loader sets hsize and msize)
     out, ns = test_model_zl.run_py(src, c.seg, 1 << c.ph, 1 << c.pm)
     return out, None
@@ -158,7 +178,12 @@ def run_jit(cfg, c, zr, segs=None):
 
 
 def main():
+    global FAST, IMG_MODES
     args = sys.argv[1:]
+    if '--fast' in args:
+        args.remove('--fast')
+        FAST = True
+        IMG_MODES = (3, 4)
     opts = {}
     for k in ('--orig', '--max-plain', '--zr', '--dh', '--dm'):
         if k in args:
@@ -181,8 +206,8 @@ def main():
                     cand.append((plain_total(j), f[:-5]))
         mx = int(opts.get('--max-plain', '0'))
         names = [n for p, n in sorted(cand) if not mx or p < mx]
-    pcomp = int(open(gen_ppadec.INC).read().split('PPA1_ZPAQL_PCOMP_BYTES = ')[1].split(';')[0])
-    print('# %s: %s, %d bytes of PCOMP, %d files' % (mode, os.path.relpath(gen_ppadec.INC, REPO), pcomp, len(names)))
+    pcomp = int(open(inc_path()).read().split(inc_prefix() + '_ZPAQL_PCOMP_BYTES = ')[1].split(';')[0])
+    print('# %s: %s, %d bytes of PCOMP, %d files' % (mode, os.path.relpath(inc_path(), REPO), pcomp, len(names)))
     sys.stdout.flush()
     if mode == 'block':
         import zpaqlvm
