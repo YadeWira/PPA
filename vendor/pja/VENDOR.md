@@ -1,17 +1,22 @@
-# PJA 0.9.18: the zpaq-std plugin, vendored
+# PJA 0.9.19: the zpaq-std plugin, vendored
 
-PJA (https://github.com/YadeWira/PJA), tag `v0.9.18`, commit `b58879e`:
+PJA (https://github.com/YadeWira/PJA), tag `v0.9.19`, commit `bb89f05`:
 only the sources the zpaq-std plugin is built from. MIT (`LICENSE`);
 `NOTICE` has the third-party notes.
 
-And `pas/plugin/zpaql/`, PJA's JPEG decoder in ZPAQL, from PJA commit
-`19335a9` (after 0.9.18: `huff.zl`'s `NOARITH`, the decoder without its
-arithmetic coder; the other files as in 0.9.18): `pjadec.zl`, `model.zl`,
-`model7.zl`, `huff.zl` and `consts.zl` unmodified, and `consts7.zl`,
-what PJA's `tools/zpaql/gen_pjadec.py` (`make_consts7`) makes from
-`TCoefModel.InitV7` at that commit. PPA's `tools/zpaql/gen_ppadec.py`
-compiles them inside the zpaq-std codec `ppa2`'s decoder (pja78's, with
-`NOARITH = 1`), with PJA's OK (19/12/2026).
+## What is new in 0.9.19
+
+The 31 codecs write and read the same streams with the same ZPAQL, and
+take what 0.9.18's took. Changed in files of this directory, the bytes
+out the same: less memory (`pjacodec`, `pjajpeg`, `pjamodel`,
+`pjaarith`, `pjav7c.c`, `pjasysc.c`).
+
+- extracting a sequential Huffman JPEG (nearly every camera photo), its
+  bands are decoded each into its own buffer, written out in order and
+  let go, instead of the whole photo's coefficients: a 13 MP photo, 207
+  to 84 MB on one thread, 209 to 144 MB on eight;
+- compressing, no second copy of the coefficients while verifying and no
+  copies of the input: the same photo, 372 to 216 MB on one thread.
 
 ## What is new in 0.9.18
 
@@ -348,7 +353,7 @@ target. The C first (`pas/build_c.sh <dir> [flags]`: `-O3 -fwrapv
 `{$L pjasysc.o}` and `{$L b3chunks.o}` find the objects. From this directory:
 
 ```sh
-export PJA_COMMIT=7699959
+export PJA_COMMIT=bb89f05
 ```
 
 Linux x86_64 (position-independent C, `-fPIC`, and `-Cg`):

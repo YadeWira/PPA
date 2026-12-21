@@ -33,8 +33,9 @@ A JNG's JPEG (JDAT, and JDAA for its alpha) goes to PJA's codec: its Pascal
 units and C, vendored unmodified from PJA's release tarball (`vendor/pja`,
 as zpaq-std, PMPA and POA vendor it): PJA 0.6.1 until 0.1.1, PJA 0.9.8
 from 0.2.0 to 0.3.0, PJA 0.9.13 from 0.4.0 to 0.7.3, PJA 0.9.15 from
-11/12/2026, PJA 0.9.18 since 17/12/2026 (each reads every stream 0.6.1
-wrote; 0.9.18 writes the same streams as 0.9.15). The JPEG is
+11/12/2026, PJA 0.9.18 from 17/12/2026, PJA 0.9.19 since 20/12/2026 (each
+reads every stream 0.6.1 wrote; 0.9.18 and 0.9.19 write the same streams as
+0.9.15). The JPEG is
 kept as its bytes when PJA does not take it or does not make it smaller.
 
 Each layer has its test in `pas/tests/`, and nothing moves up to the next

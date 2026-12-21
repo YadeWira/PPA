@@ -49,7 +49,7 @@ uses SysUtils, pjajpeg, pjajls;
 
 const
   { PJA's release: the command and the zpaq-std plugin say this one }
-  PJA_VERSION = '0.9.18';
+  PJA_VERSION = '0.9.19';
   { 5 since 0.0.1: the predictions' arithmetic made 32-bit (pjamodel.W32),
     so a ZPAQL decoder can follow it exactly; 4 streams decoded with the
     64-bit one and are no longer read }
@@ -176,6 +176,10 @@ function CompressPjax(const jpeg: TBytes; out stream: TBytes; verify: Boolean = 
   against it here. }
 function Decompress(const stream: TBytes; out jpeg: TBytes; maxRaw: SizeInt = 1 shl 28;
                     threads: Integer = 1; expected: SizeInt = 0): TCodecResult;
+{ Decompress for the stream that starts at data[base] and runs to data's
+  end, read in place (a .pja's payload, without a copy of it). }
+function DecompressPayload(const data: TBytes; base: SizeInt; out jpeg: TBytes; maxRaw: SizeInt;
+                           threads: Integer; expected: SizeInt): TCodecResult;
 { A JPEG stream's headers only (its raw bytes, parsed), without decoding the
   bands: what a decoder will need, before decoding. Fails for JPEG-LS. }
 function StreamHeaders(const stream: TBytes; out j: TJpeg; maxRaw: SizeInt = 1 shl 28): TCodecResult;
@@ -247,6 +251,8 @@ type
       thread writes it }
     live: TLiveStream;
     model: TModelKind;      { a JPEG's coefficients: which model; mkBlend, samples }
+    { j is a band's view (BandView): all of it, CodeBandView }
+    view: Boolean;
     ok: Boolean;
   end;
   PBandJob = ^TBandJob;
@@ -257,7 +263,7 @@ type
   end;
 
 procedure RunBand(var b: TBandJob);
-var cd: TCoder; slice: TBytes;
+var cd: TCoder;
 begin
   b.ok := False;
   try
@@ -266,12 +272,13 @@ begin
     end else if b.encoding then cd.InitEncoder
     else begin
       { the band's own bytes only: past them the decoder reads zeros, never
-        the next band }
-      slice := Copy(b.input, b.first, b.last - b.first);
-      cd.InitDecoder(slice, 0);
+        the next band (read in place: a copy of each band held the whole
+        stream again with all bands running) }
+      cd.InitDecoder(b.input, b.first, b.last);
     end;
     if b.symbols then b.ok := CodeJlsSymbolStream(cd, b.jl^)
     else if b.jl <> nil then b.ok := CodeJlsBand(cd, b.jl^, b.band, b.model = mkBlend)
+    else if b.view then b.ok := CodeBandView(cd, b.j^, b.model)
     else b.ok := CodeBand(cd, b.j^, b.band, b.model);
     if b.encoding then b.output := cd.enc.Finish;
   except
@@ -767,6 +774,8 @@ begin
           if Length(ownHead) > 0 then head := ownHead else head := HeadBytes(j);
           cr := DecodeHead(head, Length(jpeg), h);
           headOk := cr.Ok and not h.isLs and (h.nb = nb);
+          { the readers' copy of the coefficients (ParseHeaders leaves them out) }
+          if headOk then AllocCoefficients(h.j);
         except
           headOk := False;
         end;
@@ -816,6 +825,15 @@ end;
 { With verify: the stream decompressed (maxRaw the input's size, as every
   decoder is given it) and compared with the input; a difference is a bug,
   and nothing is handed out }
+{ j's coefficients and samples let go: what the encoder needed, done with
+  before the verification decodes the stream into its own (two copies of
+  a photo's coefficients were the peak of compressing it) }
+procedure DropCoefficients(var j: TJpeg);
+var c: Integer;
+begin
+  for c := 0 to High(j.comp) do begin j.comp[c].coef := nil; j.comp[c].samples := nil; end;
+end;
+
 function VerifyStream(const jpeg: TBytes; var stream: TBytes; verify: Boolean; threads: Integer): TCodecResult;
 var r: TCodecResult; back: TBytes; was: TStage;
 begin
@@ -931,6 +949,8 @@ begin
       if not Assemble(head, jobs, threads, stream) then Exit(CodecFail(ceNoRoundTrip));
     end;
   end;
+  { no caller reads j's coefficients after this }
+  if verify then begin jl := Default(TJls); DropCoefficients(j); end;
   Result := VerifyStream(jpeg, stream, verify, threads);
 end;
 
@@ -964,7 +984,53 @@ begin
   jl := h.jl; symbols := h.symbols;
 end;
 
-function DecompressOne(const stream: TBytes; out jpeg: TBytes; maxRaw: SizeInt; threads: Integer;
+{ The bands of a JPEG ScanStreamable takes, each decoded into a view of its
+  own rows (BandView) and written out in order (TScanStream), then let go:
+  at most threads bands' coefficients in memory instead of the photo's.
+  0: done, jpeg the JPEG; 1: a band does not decode (a damaged stream);
+  2: the writer could not take it (Recompose then does it, from the whole) }
+function DecodeStreamed(var h: THead; const stream: TBytes; const r: array of TRange; model: TModelKind;
+                        threads: Integer; expected: SizeInt; out jpeg: TBytes): Integer;
+var views: array of TJpeg; jobs: array of TBandJob; th: array of TBandThread; st: TScanStream;
+    nb, b, e, next, w: Integer;
+begin
+  jpeg := nil;
+  nb := h.nb;
+  w := Max(1, threads);
+  views := nil; jobs := nil; th := nil;
+  SetLength(views, nb); SetLength(jobs, nb); SetLength(th, nb);
+  for b := 0 to nb - 1 do begin
+    jobs[b] := Default(TBandJob);
+    jobs[b].j := @views[b]; jobs[b].view := True; jobs[b].band := b; jobs[b].encoding := False;
+    jobs[b].model := model; jobs[b].input := stream; jobs[b].first := r[b].first; jobs[b].last := r[b].last;
+    th[b] := nil;
+  end;
+  ScanStreamBegin(st, h.j, expected);
+  Result := 0;
+  next := 0;
+  try
+    for e := 0 to nb - 1 do begin
+      { up to w bands decoding (or decoded, waiting their turn) at a time }
+      while (next < nb) and (next - e < w) do begin
+        BandView(h.j, SizeInt(h.j.mcusy) * next div nb, SizeInt(h.j.mcusy) * (next + 1) div nb, views[next]);
+        if w > 1 then th[next] := NewBandThread(@jobs[next]);
+        if th[next] <> nil then th[next].Start else RunBand(jobs[next]);
+        Inc(next);
+      end;
+      if th[e] <> nil then begin th[e].Join; th[e].Free; th[e] := nil; end;
+      if not jobs[e].ok then Exit(1);
+      if not ScanStreamBand(st, h.j, views[e], e = nb - 1) then Exit(2);
+      views[e] := Default(TJpeg);
+    end;
+    ScanStreamEnd(st, h.j, jpeg);
+  finally
+    { never left running on views about to be freed }
+    for b := 0 to nb - 1 do
+      if th[b] <> nil then begin th[b].Join; th[b].Free; end;
+  end;
+end;
+
+function DecompressOne(const stream: TBytes; base: SizeInt; out jpeg: TBytes; maxRaw: SizeInt; threads: Integer;
                        expected: SizeInt; const quirks: TQuirks): TCodecResult;
 const
   { raw bytes still to decode past the EOI for the bands to start before
@@ -1004,21 +1070,21 @@ var h: THead; jobs: TBandJobs; r: array of TRange; b: Integer; len: Int64; model
 begin
   jpeg := nil;
   Result := CodecFail(ceOk);
-  if Length(stream) < STREAM_HEADER then Exit(CodecFail(ceBadStream));
-  if stream[0] = STREAM_V7 then begin
+  if Length(stream) - base < STREAM_HEADER then Exit(CodecFail(ceBadStream));
+  if stream[base] = STREAM_V7 then begin
     { version 7: no model byte, and a program without pjav7 cannot read it }
-    if stream[1] <> 0 then Exit(CodecFail(ceBadStream));
+    if stream[base + 1] <> 0 then Exit(CodecFail(ceBadStream));
     if V7Code = nil then Exit(CodecFail(ceFutureVersion));
     model := mkV7;
   end else begin
-    if (stream[0] <> STREAM_VERSION) or (stream[1] > MODEL_BLEND) then Exit(CodecFail(ceBadStream));
-    if stream[1] = 1 then model := mkFast
-    else if stream[1] = MODEL_BLEND then model := mkBlend
+    if (stream[base] <> STREAM_VERSION) or (stream[base + 1] > MODEL_BLEND) then Exit(CodecFail(ceBadStream));
+    if stream[base + 1] = 1 then model := mkFast
+    else if stream[base + 1] = MODEL_BLEND then model := mkBlend
     else model := mkFull;
   end;
-  len := GetU32(stream, 2);
-  if STREAM_HEADER + len > Length(stream) then Exit(CodecFail(ceBadStream));
-  head := Copy(stream, STREAM_HEADER, len);
+  len := GetU32(stream, base + 2);
+  if base + STREAM_HEADER + len > Length(stream) then Exit(CodecFail(ceBadStream));
+  head := Copy(stream, base + STREAM_HEADER, len);
   { the raw bytes a piece at a time, until the image's headers and its EOI
     are in: the bands then start while the rest of them (an MPO's second
     image, a camera's trailer) is decoded here, and the padding bits after
@@ -1042,7 +1108,9 @@ begin
         pre := Copy(rp.raw, 0, rp.decoded);
         if not IsJls(pre) then begin
           jr := ParseHeaders(pre, h.j);
-          early := jr.Ok and (h.j.eoi = eoi) and not h.j.lossless;
+          { a JPEG written a band at a time needs its padding bits first }
+          early := jr.Ok and (h.j.eoi = eoi) and not h.j.lossless and
+                   not ((model = mkV7) and ScanStreamable(h.j));
         end;
       end;
       Break;
@@ -1087,7 +1155,7 @@ begin
     end;
   end;
   r := nil; SetLength(r, h.nb);
-  if not BandRanges(stream, STREAM_HEADER + len, h.nb, r) then Exit(CodecFail(ceBadStream));
+  if not BandRanges(stream, base + STREAM_HEADER + len, h.nb, r) then Exit(CodecFail(ceBadStream));
   jobs := nil; SetLength(jobs, h.nb);
   for b := 0 to h.nb - 1 do begin
     jobs[b] := Default(TBandJob);
@@ -1096,6 +1164,17 @@ begin
     jobs[b].band := b; jobs[b].encoding := False; jobs[b].input := stream;
     jobs[b].first := r[b].first; jobs[b].last := r[b].last;
   end;
+  { version 7's coefficients a band at a time, when the JPEG lets them }
+  if not early and not h.isLs and (model = mkV7) and ScanStreamable(h.j) then begin
+    case DecodeStreamed(h, stream, r, model, threads, expected, jpeg) of
+      0: Exit;
+      1: begin jpeg := nil; Exit(CodecFail(ceBadStream)); end;
+    end;
+    { else the whole, as before }
+    jpeg := nil;
+  end;
+  { the bands' coefficients (ParseHeaders leaves them out) }
+  if not h.isLs then AllocCoefficients(h.j);
   if early then begin
     { the bands on the other threads, the raw bytes' rest here; the
       padding bits into a copy of the scans, which the bands read }
@@ -1360,6 +1439,7 @@ begin
       if VerifyRoundTripFrom(host, j, jpeg, hj).Ok and SameQuirks(QuirkScans(hj), quirks) then hostHead := HeadBytes(hj)
       else n := 0;
       hj := Default(TJpeg);
+      host := nil;
     end;
     if n > 0 then begin
       { the bands come after the header stream either way: the parts go only
@@ -1427,10 +1507,20 @@ begin
     end;
   Move(hs[0], stream[p], Length(hs));
   Result := CodecFail(ceOk);
+  { what the stream holds now, and the coefficients, let go before the
+    verification decodes it }
+  hs := nil;
+  for i := 0 to n - 1 do parts[i].stream := nil;
+  if verify then DropCoefficients(j);
   if verify and not SameAfter(jpeg, stream, threads, depth) then begin
     { a bug in the parts must not cost the file: without quirks it goes as
-      one stream }
-    if NoQuirks(quirks) then Exit(CompressJpeg(jpeg, j, stream, verify, threads, model, nil, not huffOnly));
+      one stream (from the file decoded again: its coefficients went) }
+    if NoQuirks(quirks) then begin
+      j := Default(TJpeg);
+      Result.jpeg := VerifyRoundTrip(jpeg, j);
+      if not Result.jpeg.Ok then begin stream := nil; Result.err := ceJpeg; Exit; end;
+      Exit(CompressJpeg(jpeg, j, stream, verify, threads, model, nil, not huffOnly));
+    end;
     stream := nil;
     Exit(CodecFail(ceNoRoundTrip));
   end;
@@ -1769,45 +1859,49 @@ const
 procedure DecodeTogether(const src: TKnown; const modes: array of Byte; const cs: TJ2kCodestreams;
   threads: Integer; out outs: TKnown; out errs: TCodecErrors); forward;
 
-function DecompressAt(const stream: TBytes; out jpeg: TBytes; maxRaw: SizeInt; threads: Integer;
-                      expected: SizeInt; depth: Integer): TCodecResult;
+{ DecompressAt for the stream that starts at stream[base] and runs to its
+  end: a .pja's payload, a host's stream, read in place }
+function DecompressFrom(const stream: TBytes; base: SizeInt; out jpeg: TBytes; maxRaw: SizeInt; threads: Integer;
+                        expected: SizeInt; depth: Integer): TCodecResult;
 var n, i, flags: Integer; p, hp, op: SizeInt; total, cut, at: Int64; parts: array of TPart; host, part: TBytes;
     k: SizeInt; quirks, none: TQuirks; cd: TCoder;
 begin
   jpeg := nil;
-  if Length(stream) < 1 then Exit(CodecFail(ceBadStream));
+  if Length(stream) - base < 1 then Exit(CodecFail(ceBadStream));
   { a version this release does not know: a later one wrote it }
-  if stream[0] > STREAM_J2K then Exit(CodecFail(ceFutureVersion));
+  if stream[base] > STREAM_J2K then Exit(CodecFail(ceFutureVersion));
   none := Default(TQuirks);
-  if (stream[0] = STREAM_VERSION) or (stream[0] = STREAM_V7) then
-    Exit(DecompressOne(stream, jpeg, maxRaw, threads, expected, none));
-  if stream[0] = STREAM_J2K then begin
+  if (stream[base] = STREAM_VERSION) or (stream[base] = STREAM_V7) then
+    Exit(DecompressOne(stream, base, jpeg, maxRaw, threads, expected, none));
+  if stream[base] = STREAM_J2K then begin
     { a whole file: never a part }
     if depth > 0 then Exit(CodecFail(ceBadStream));
-    Exit(ReadJ2k(stream, jpeg, maxRaw, threads, nil));
+    if base = 0 then Exit(ReadJ2k(stream, jpeg, maxRaw, threads, nil));
+    Exit(ReadJ2k(Copy(stream, base, Length(stream) - base), jpeg, maxRaw, threads, nil));
   end;
-  if (stream[0] <> STREAM_PARTS) or (depth > MAX_PART_DEPTH) or (Length(stream) < 2) then Exit(CodecFail(ceBadStream));
-  flags := stream[1];
+  if (stream[base] <> STREAM_PARTS) or (depth > MAX_PART_DEPTH) or (Length(stream) - base < 2) then Exit(CodecFail(ceBadStream));
+  flags := stream[base + 1];
   if flags = FLAG_BYTES then begin
     { the whole file as bytes: only at the top, a part is a JPEG }
     if depth > 0 then Exit(CodecFail(ceBadStream));
-    cd.InitDecoder(Copy(stream, 2, Length(stream) - 2), 0);
+    cd.InitDecoder(stream, base + 2);
     if not CodeRaw(cd, jpeg, maxRaw) then begin jpeg := nil; Exit(CodecFail(ceTooLarge)); end;
     Exit(CodecFail(ceOk));
   end;
   if flags = FLAG_PATCH then begin
     { a repaired JPEG and its edits: only at the top }
     if depth > 0 then Exit(CodecFail(ceBadStream));
-    Result := ReadPatch(stream, jpeg, maxRaw, threads);
+    if base = 0 then Result := ReadPatch(stream, jpeg, maxRaw, threads)
+    else Result := ReadPatch(Copy(stream, base, Length(stream) - base), jpeg, maxRaw, threads);
     Exit;
   end;
-  if (flags and not (FLAG_QUIRKS or FLAG_CORRECTION or FLAG_WRAP) <> 0) or (Length(stream) < 6) then Exit(CodecFail(ceBadStream));
-  if GetU32(stream, 2) > MAX_PARTS then Exit(CodecFail(ceBadStream));
-  n := Integer(GetU32(stream, 2));
+  if (flags and not (FLAG_QUIRKS or FLAG_CORRECTION or FLAG_WRAP) <> 0) or (Length(stream) - base < 6) then Exit(CodecFail(ceBadStream));
+  if GetU32(stream, base + 2) > MAX_PARTS then Exit(CodecFail(ceBadStream));
+  n := Integer(GetU32(stream, base + 2));
   if (n = 0) and (flags = 0) then Exit(CodecFail(ceBadStream));
-  if 6 + Int64(PART_ENTRY) * n > Length(stream) then Exit(CodecFail(ceBadStream));
+  if base + 6 + Int64(PART_ENTRY) * n > Length(stream) then Exit(CodecFail(ceBadStream));
   parts := nil; SetLength(parts, n);
-  p := 6; total := 0; cut := 0;
+  p := base + 6; total := 0; cut := 0;
   for i := 0 to n - 1 do begin
     parts[i].off := GetU32(stream, p); parts[i].len := GetU32(stream, p + 4);
     parts[i].stream := nil; parts[i].copyOf := Integer(Min(GetU32(stream, p + 8), MAX_PARTS));
@@ -1865,14 +1959,15 @@ begin
       { an earlier part, of the same length }
       if (k >= i) or (parts[k].len <> parts[i].len) or (parts[k].mode and PART_COPY <> 0) then Exit(CodecFail(ceBadStream));
     end else begin
-      k := GetU32(stream, 6 + PART_ENTRY * i + 8);
+      k := GetU32(stream, base + 6 + PART_ENTRY * i + 8);
       if (k < 1) or (at + k > Length(stream)) then Exit(CodecFail(ceBadStream));
       parts[i].stream := Copy(stream, at, k);
       parts[i].copyOf := -1;
       Inc(at, k);
     end;
   end;
-  Result := DecompressOne(Copy(stream, at, Length(stream) - at), host, maxRaw, threads, Max(0, expected - cut), quirks);
+  { the host's stream in place: the rest of this one }
+  Result := DecompressOne(stream, at, host, maxRaw, threads, Max(0, expected - cut), quirks);
   if not Result.Ok then Exit;
   if Length(host) + cut > maxRaw then Exit(CodecFail(ceTooLarge));
   jpeg := nil; SetLength(jpeg, Length(host) + cut);
@@ -1902,6 +1997,13 @@ begin
   if op + (Length(host) - hp) <> Length(jpeg) then begin jpeg := nil; Exit(CodecFail(ceBadStream)); end;
   if hp < Length(host) then Move(host[hp], jpeg[op], Length(host) - hp);
   Result := CodecFail(ceOk);
+end;
+
+
+function DecompressAt(const stream: TBytes; out jpeg: TBytes; maxRaw: SizeInt; threads: Integer;
+                      expected: SizeInt; depth: Integer): TCodecResult;
+begin
+  Result := DecompressFrom(stream, 0, jpeg, maxRaw, threads, expected, depth);
 end;
 
 { PATCH: the edits, then the repaired file's stream }
@@ -2541,6 +2643,13 @@ function Decompress(const stream: TBytes; out jpeg: TBytes; maxRaw: SizeInt; thr
                     expected: SizeInt): TCodecResult;
 begin
   Result := DecompressAt(stream, jpeg, maxRaw, threads, expected, 0);
+end;
+
+function DecompressPayload(const data: TBytes; base: SizeInt; out jpeg: TBytes; maxRaw: SizeInt;
+                           threads: Integer; expected: SizeInt): TCodecResult;
+begin
+  if (base < 0) or (base > Length(data)) then begin jpeg := nil; Exit(CodecFail(ceBadStream)); end;
+  Result := DecompressFrom(data, base, jpeg, maxRaw, threads, expected, 0);
 end;
 
 end.
