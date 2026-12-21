@@ -111,6 +111,7 @@ type
     buf: QWord;
     cnt: Integer;
   end;
+  PDeflWriter = ^TDeflWriter;
 
 { the zlib header, unless z.raw }
 procedure WriterBegin(var w: TDeflWriter; const z: TZStream);

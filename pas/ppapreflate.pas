@@ -940,7 +940,7 @@ end;
 
 function Rebuild(const plain: TBytes; const recipe: TDeflRecipe; out stream: TBytes; threads: Integer;
   scratch: PZlibScratch): Boolean;
-var e: TZStream; good: SizeInt;
+var e: TZStream; good: SizeInt; w: TDeflWriter;
 begin
   stream := nil;
   if not RecipeValid(recipe) then Exit(False);
@@ -973,14 +973,20 @@ begin
     stream := Encode(e);
     Exit(stream <> nil);
   end;
-  if recipe.kind = RECIPE_ZLIB then
-    ZlibChoices(plain, recipe.prm, nil, e, threads, scratch)
-  else begin
-    if not ZlibFlowValid(recipe.flow, recipe.prm, Length(plain)) then Exit(False);
-    ZlibChoicesFlow(plain, recipe.prm, recipe.flow, nil, e, good, threads, scratch);
-  end;
+  { zlib's: each block written as zlib ends it (the header first), so that
+    no more than a block's tokens are held at once }
+  if (recipe.kind <> RECIPE_ZLIB) and not ZlibFlowValid(recipe.flow, recipe.prm, Length(plain)) then Exit(False);
+  e := Default(TZStream);
   PutFraming(recipe, e);
-  stream := Encode(e);
+  WriterBegin(w, e);
+  if recipe.kind = RECIPE_ZLIB then
+    ZlibChoices(plain, recipe.prm, nil, e, threads, scratch, @w)
+  else
+    ZlibChoicesFlow(plain, recipe.prm, recipe.flow, nil, e, good, threads, scratch, @w);
+  PutFraming(recipe, e);
+  { endPad must fit in the bits to the byte boundary (Encode's check) }
+  if e.endPad shr WriterEndPadBits(w) <> 0 then Exit(False);
+  stream := WriterFinish(w, e);
   Result := stream <> nil;
 end;
 

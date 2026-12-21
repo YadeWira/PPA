@@ -189,7 +189,7 @@ smaller than `ppa1`. Each block carries a ZPAQL decoder (19 KB, `ppa2`'s
 51 KB, `ppa3`'s 27 KB), so any zpaq extracts it, even without the plugin. With `-m5`, 20 photos come to
 66.17% of their size against 96.31% without it ([details][wPlugin]).
 zpaq-std ships it in its extra-codecs zip since 2.9.0, as a stable codec
-since 2.24.0:
+since 2.24.0; 2.25.0 takes `ppa3` before `ppa1` (its PNG set -9.7%):
 
 ```sh
 zpaq-std a images.zpaq images/ -sa -m5     # -sa:ppa1 for ppa1 alone; -rcmd for what it refuses
