@@ -101,7 +101,7 @@ type
 { The stream a -> its blocks, tokens and bytes (ppadeflate.Decode), framed
   as framing says. maxPlain caps the bytes it may hold. Never raises on any
   input. }
-function Parse(const a: TBytes; framing: TDeflFraming; maxPlain: SizeInt; out z: TZStream): TZResult;
+function Parse(const a: TBytes; framing: TDeflFraming; maxPlain: SizeInt; out z: TZStream; expect: SizeInt = 0): TZResult;
 
 { The recipe of a stream already parsed (z, from a), of a kind up to
   maxKind: dsOk when one gives a back bit for bit (checked), dsNotTaken
@@ -174,7 +174,7 @@ function FindZlibFlow(const z: TZStream; out prm: TZlibParams; out flow: TZlibFl
 
 implementation
 
-function Parse(const a: TBytes; framing: TDeflFraming; maxPlain: SizeInt; out z: TZStream): TZResult;
+function Parse(const a: TBytes; framing: TDeflFraming; maxPlain: SizeInt; out z: TZStream; expect: SizeInt): TZResult;
 var raw: Boolean;
 begin
   case framing of
@@ -182,7 +182,7 @@ begin
     dfZlib: raw := False;
   else raw := not IsZlibHeader(a);
   end;
-  Result := ppadeflate.Decode(a, raw, maxPlain, z);
+  Result := ppadeflate.Decode(a, raw, maxPlain, z, expect);
 end;
 
 { the framing of z into r }

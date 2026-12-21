@@ -528,7 +528,7 @@ begin
 end;
 
 function PlanImage(const p: TPng; s: SizeInt; model, maxVersion, threads, level: Integer; out plan: TStreamPlan): Boolean;
-var info: TImageInfo; a: TBytes; adam: Boolean; flatPx: TPixels;
+var info: TImageInfo; a: TBytes; adam: Boolean; flatPx: TPixels; need: SizeInt;
 begin
   if model = -1 then model := TestModel;
   Result := False;
@@ -537,8 +537,9 @@ begin
   if not (p.streams[s].kind in [skIdat, skFdat]) then Exit;
   a := p.streams[s].data;
   if Length(a) = 0 then Exit;
-  if not ppapreflate.Parse(a, dfAuto, MAX_IMAGE_BYTES, plan.z).Ok then Exit;
   if not StreamImage(p, s, info) then Exit;
+  if not LayoutSize(info, need) then need := 0;
+  if not ppapreflate.Parse(a, dfAuto, MAX_IMAGE_BYTES, plan.z, need).Ok then Exit;
   if not Unfilter(plan.z.plain, info, plan.px) then Exit;
   { a recipe whose rebuild is the stream, bit for bit (checked); one the
     stream version the caller allows can hold (kind 0 is looked for
@@ -546,6 +547,10 @@ begin
   if FindRecipe(a, plan.z, plan.recipe, MaxRecipeKind(maxVersion), threads, MaxRecipeEncoder(maxVersion),
     ZOP_MAX_BY_LEVEL[level], MaxZopVariant(maxVersion), RowRuns(plan.px)) <> dsOk then Exit;
   if RecipeVersion(plan.recipe) > maxVersion then Exit;
+  { the stream's tokens and blocks served the recipe's search alone: let
+    them go before the model's tables come (its inflated bytes stay, for
+    the verification) }
+  plan.z.tokLen := nil; plan.z.tokVal := nil; plan.z.blocks := nil;
   { an interlaced image of whole bytes a pixel: its pixels coded in raster
     order, as the same image not interlaced (neighbours of the image, not of
     the pass, for every model), the passes' filters kept apart; unless the
