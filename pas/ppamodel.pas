@@ -28,7 +28,7 @@ unit ppamodel;
 
 interface
 
-uses SysUtils, ppaarith, ppapixels;
+uses SysUtils, ppaarith, ppapixels, ppacpu;
 
 type
   PArithEncoder = ^TArithEncoder;
@@ -169,6 +169,8 @@ type
     { the Adam7 model's canvas (CodeImageAdam), else nil }
     cv: TBytes;
     cvW, cvH, pass, yy: SizeInt;
+    { the bytes of tables this model counts against TABLES_BUDGET (0: none) }
+    slot: SizeInt;
   end;
 
 type
@@ -227,10 +229,26 @@ type
 
 procedure ppam_bytes(var a: TBytesArgs); cdecl; external name 'ppam_bytes';
 
+const
+  { the slow model's tables in use at once, on every thread, at most: an
+    eighth of the machine's memory, 512 MiB at least (a band's tables take
+    136 MB at their largest: three of those), and 512 MiB in a 32-bit
+    process, whose address space is the limit (TablesBudget). One is
+    always let through, and a thread holding tables already takes more
+    without waiting, so a single large band, or one too many, never waits
+    for ever; the others wait their turn. Only the threads' order changes,
+    never a byte }
+  TABLES_BUDGET_MIN = SizeInt(512) shl 20;
+
 var
   PoolLock: TRTLCriticalSection;
   PoolHolds: Integer = 0;
   PoolFree: array of TCounterArray;   { blocks given back, of any size }
+  TablesOut: SizeInt = 0;             { the bytes of tables counted now }
+  TablesBudgetNow: SizeInt = 0;       { TablesBudget's, once known }
+
+threadvar
+  TablesMine: Integer;                { the tables this thread holds }
 
 procedure ModelPoolHold;
 begin
@@ -251,10 +269,39 @@ end;
   that large (else it is freed), or a new one (zeros). The tables are
   zeroed in InitModel, not the whole block: a small image's tables in a
   block a large one left touch only their own memory }
+function TablesBudget: SizeInt;
+var phys: Int64;
+begin
+  if TablesBudgetNow = 0 then begin
+    Result := TABLES_BUDGET_MIN;
+    {$ifdef CPU64}
+    phys := PhysMemBytes div 8;
+    if phys > Result then Result := phys;
+    {$endif}
+    { for the tests: the budget in MiB (its waits, on a machine of plenty) }
+    phys := StrToInt64Def(GetEnvironmentVariable('PPA_TEST_TABLES_MB'), 0);
+    if phys > 0 then Result := SizeInt(phys) shl 20;
+    TablesBudgetNow := Result;
+  end;
+  Result := TablesBudgetNow;
+end;
+
 procedure TakeTables(var m: TModel; need: SizeInt);
-var n: SizeInt;
+var n, bytes: SizeInt; ok: Boolean;
 begin
   m.tall := nil;
+  { a turn within TABLES_BUDGET first (waited for in short sleeps: it is
+    rare, and a band takes far longer) }
+  bytes := need * SizeOf(TCounter);
+  repeat
+    EnterCriticalSection(PoolLock);
+    ok := (TablesMine > 0) or (TablesOut = 0) or (TablesOut + bytes <= TablesBudget);
+    if ok then Inc(TablesOut, bytes);
+    LeaveCriticalSection(PoolLock);
+    if not ok then Sleep(2);
+  until ok;
+  m.slot := bytes;
+  Inc(TablesMine);
   EnterCriticalSection(PoolLock);
   n := Length(PoolFree);
   if n > 0 then begin
@@ -265,7 +312,7 @@ begin
   LeaveCriticalSection(PoolLock);
   if Length(m.tall) < need then begin
     m.tall := nil;
-    SetLength(m.tall, need);
+    SetLength(m.tall, need);   { on failure, the caller's GiveTables gives the turn back }
   end;
 end;
 
@@ -277,7 +324,10 @@ begin
     SetLength(PoolFree, Length(PoolFree) + 1);
     PoolFree[High(PoolFree)] := m.tall;
   end;
+  if m.slot > 0 then Dec(TablesOut, m.slot);
   LeaveCriticalSection(PoolLock);
+  if m.slot > 0 then Dec(TablesMine);
+  m.slot := 0;
   m.tall := nil;
 end;
 
@@ -910,8 +960,10 @@ begin
     for pi_ := 0 to High(px.passes) do
       nBand := nBand + px.passes[pi_].height * (px.passes[pi_].rowBytes + 1);
   BandBits(nBand, streamVer, bBits, mBits);
-  InitModel(m, bBits, mBits);
+  { InitModel inside: what it took is given back even if it fails }
+  m.slot := 0;
   try
+  InitModel(m, bBits, mBits);
   bpp := px.bpp;
   prevFilter := 5;
   ra := Default(TRowArgs);

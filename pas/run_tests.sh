@@ -231,6 +231,21 @@ tail -1 "$OUT/damaged7.txt"; grep -q ', 0 failures' "$OUT/damaged7.txt"
 $FPC -O3 -dPPA_FAST -dPJA_FAST -Fu"$PAS" -Fi"$PAS" -Fu"$PPA/vendor/pja/pas" -Fi"$PPA/vendor/pja/pas" -Fo"$OUT/c" -FU"$OUT/cli" -o"$OUT/ppa" "$PAS/ppacli.pas" > "$OUT/fpc.log" 2>&1 \
   || { cat "$OUT/fpc.log"; exit 1; }
 (cd "$PPA" && sh pas/tests/cli.sh "$OUT/ppa" "$OUT/clitest")
+# the slow model's budget of tables at its least (PPA_TEST_TABLES_MB=1: one
+# band's tables at a time, the other threads waiting): the same .ppa as
+# without it, and every file back, on 4 threads
+rm -rf "$OUT/budget"; mkdir -p "$OUT/budget/a" "$OUT/budget/b" "$OUT/budget/x"
+"$OUT/ppa" a -3 -q -th 4 -o "$OUT/budget/a/" "$PPA"/tests/png/* > /dev/null 2>&1 || true
+PPA_TEST_TABLES_MB=1 "$OUT/ppa" a -3 -q -th 4 -o "$OUT/budget/b/" "$PPA"/tests/png/* > /dev/null 2>&1 || true
+diff -r "$OUT/budget/a" "$OUT/budget/b"
+PPA_TEST_TABLES_MB=1 "$OUT/ppa" x -q -th 4 -o "$OUT/budget/x/" "$OUT/budget/b/"*.ppa
+nb=0
+for f in "$OUT/budget/b/"*.ppa; do
+  n=$(basename "$f" .ppa); o=$(ls "$PPA/tests/png/$n".* | head -1)
+  cmp -s "$o" "$OUT/budget/x/$(basename "$o")" || { echo "budget: $n not back"; exit 1; }
+  nb=$((nb + 1))
+done
+echo "budget of tables at 1 MiB, 4 threads: $nb files, the same .ppa, every one back"
 # the samples inside the binary (ppa selftest) are this code's .ppa
 python3 "$PPA/tools/gen_selftest.py" --check "$OUT/ppa"
 
