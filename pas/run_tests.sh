@@ -273,6 +273,10 @@ python3 "$PAS/tests/probe_plugin.py" "$OUT/ppa_plugin.so" --need-refusals "$PPA/
 for d in "${dirs[@]}"; do python3 "$PAS/tests/probe_plugin.py" "$OUT/ppa_plugin.so" "$d" | tail -1; done
 # ppa2: the JNGs and the MNGs holding one, through the plugin and its ZPAQL
 python3 "$PAS/tests/probe_ppa2.py" "$OUT/ppa_plugin.so" "$PPA"/tests/png/*.jng "$PPA"/tests/jng/* --vm 2
+# the plugin on zpaq-std's short-lived threads: what a thread keeps (PJA's
+# models of a JNG) given back, the memory flat round after round
+python3 "$PAS/tests/check_plugin_threads.py" "$OUT/ppa_plugin.so" 1 "$PPA/tests/jng/alpha8.jng"
+python3 "$PAS/tests/check_plugin_threads.py" "$OUT/ppa_plugin.so" 0 "$PPA/tests/png/rgb8.png"
 # ppa3: the files ppa1 takes, each image static or fast, through the plugin
 # and its ZPAQL; the fast model's ZPAQL against PPA's own decoder, image by
 # image (dump_streams with every image of the fast model)

@@ -82,7 +82,7 @@ library ppa_zpaqstd;
 
 uses
   {$ifdef unix}cthreads,{$endif}{$ifdef windows}ppaheap,{$endif}
-  SysUtils, ppacodec, ppasysinfo, ppastage, ppazpaqlargs;
+  SysUtils, ppacodec, ppasysinfo, ppastage, ppazpaqlargs, pjamodel;
 
 const
   ZS_CODEC_ABI = 1;
@@ -130,10 +130,27 @@ var
   ThreadsGiven: LongInt = 1;
   Running: LongInt = 0;
 
+{ PJA's models (a JNG's JPEG, about 18 MB) live in threadvars, which
+  nothing frees when one of the host's threads ends, and zpaq-std starts
+  new ones as it goes: every call takes a set kept by an earlier one
+  (UnparkThreadModels) and puts its own back when it ends
+  (ParkThreadModels), whichever thread it ran on. The streams are the
+  same with a set from another thread as with a new one }
+procedure ModelsIn;
+begin
+  try UnparkThreadModels; except end;
+end;
+
+procedure ModelsOut;
+begin
+  try ParkThreadModels; except end;
+end;
+
 { a call starts: the threads its file gets; Leave when it ends }
 function Enter: Integer;
 var k: LongInt;
 begin
+  ModelsIn;
   k := InterLockedIncrement(Running);
   if k < 1 then k := 1;
   Result := ThreadsGiven div k;
@@ -143,6 +160,7 @@ end;
 procedure Leave;
 begin
   InterLockedDecrement(Running);
+  ModelsOut;
 end;
 
 procedure zpaqstd_threads_v1(n: LongInt); cdecl;
@@ -289,17 +307,20 @@ end;
 
 function CodecQuery(what: LongInt; src: Pointer; n: SizeUInt): Int64; cdecl;
 begin
-  Result := QueryOf(what, src, n, False);
+  ModelsIn;
+  try Result := QueryOf(what, src, n, False); finally ModelsOut; end;
 end;
 
 function CodecQuery2(what: LongInt; src: Pointer; n: SizeUInt): Int64; cdecl;
 begin
-  Result := QueryOf(what, src, n, True);
+  ModelsIn;
+  try Result := QueryOf(what, src, n, True); finally ModelsOut; end;
 end;
 
 function CodecQuery3(what: LongInt; src: Pointer; n: SizeUInt): Int64; cdecl;
 begin
-  Result := QueryOf(what, src, n, False, True);
+  ModelsIn;
+  try Result := QueryOf(what, src, n, False, True); finally ModelsOut; end;
 end;
 
 { 1: ppa1 takes the file; 2: a file of the PNG family (PNG, APNG, MNG,
@@ -325,6 +346,8 @@ begin
   if not isFamily then Exit;
   Result := 2;
   if n > MAX_BLOCK then Exit;
+  ModelsIn;
+  try
   try
     if fast then begin
       { ppa3: 0 for a file ppa1 takes and ppa3 does not (past its smaller
@@ -336,6 +359,9 @@ begin
     end else if Ppa1Takes(Bytes(src, n), why) then Result := 1;
   except
     Result := 2;
+  end;
+  finally
+    ModelsOut;
   end;
 end;
 
