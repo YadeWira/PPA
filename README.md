@@ -88,7 +88,7 @@ and WebP-lossless) and [precomp](https://github.com/schnaader/precomp-cpp)
 0.4.7 (preflate and LZMA), one file at a time; each set's whole output
 against its input, every file extracted and compared ([details][wComp]).
 
-| set | files | size | packPNG 2.0n | precomp 0.4.7 | PPA 0.9.2 |
+| set | files | size | packPNG 2.0n | precomp 0.4.7 | PPA 0.9.3 |
 |---|---|---|---|---|---|
 | the PNG family of a sample corpus (PNG, APNG, MNG, JNG, CgBI) | 70 | 32.9 MB | 76.99% | 97.81% | **54.55%** |
 | photos as PNG (1.3 to 2.9 MP) | 20 | 40.3 MB | 73.92% | 103.62% | **58.76%** |
