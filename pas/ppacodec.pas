@@ -49,14 +49,25 @@ const
     8, an interlaced image of 8- or 16-bit samples coded as the same image
     not interlaced (FLAT_VERSION), its passes' filters in the structure,
     and the slow model's 16-bit model of RGB and RGBA taking blue by green
-    and red (SLOW8_VERSION), written when an image is so or takes it. }
-  STREAM_VERSION = 8;
+    and red (SLOW8_VERSION), written when an image is so or takes it;
+    9, a palette (PLTE) of more than 16 colours in the structure as its
+    colours' differences (PAL_VERSION), written when the file has one. }
+  STREAM_VERSION = 9;
   { the first version with the Adam7 model }
   ADAM_VERSION = 7;
   { the first version whose interlaced images may be coded flat: each
     image stream's parameters in the structure end with a byte, 1 for such
     an image (then its passes' filters: their count and the bytes), else 0 }
   FLAT_VERSION = 8;
+  { the first version whose PLTE chunk, when it is the file's only one and
+    of more than PAL_MIN_BYTES bytes (16 colours), is in the structure as
+    its colours' differences (PalForward; a last entry of fewer than 3
+    bytes as it is). A smaller palette gains nothing, and the many copies
+    of an animation's palette are found again better as they are (the byte
+    model's matches): such files stay an older version }
+  PAL_VERSION = 9;
+  PAL_MIN_BYTES = 48;
+  CT_PLTE = $504C5445;
   { the oldest version Compress writes: what every file needs (version 1's
     static model is not written any more). A file writes the oldest
     version that holds everything in it, so a file the zlib parameters
@@ -578,6 +589,48 @@ end;
 
 { ---------------------------------------------------------------- compress }
 
+{ the chunk PAL_VERSION keeps as its colours' differences: the file's only
+  PLTE, when it is larger than PAL_MIN_BYTES; else -1 }
+function PalChunk(const p: TPng): SizeInt;
+var i, n: SizeInt;
+begin
+  Result := -1; n := 0;
+  for i := 0 to High(p.chunks) do
+    if p.chunks[i].typ = CT_PLTE then begin Inc(n); Result := i; end;
+  if (n <> 1) or (p.chunks[Result].stream >= 0) or (p.chunks[Result].len <= PAL_MIN_BYTES) then Result := -1;
+end;
+
+{ a palette's bytes as PAL_VERSION keeps them in the structure, and back:
+  each entry's red less the entry before's red; its green less its red,
+  less the same difference of the entry before; its blue less its green,
+  less the same of the entry before; modulo 256, the entry before the
+  first all zeros (a gray palette, or one along a ramp, is then mostly
+  zeros) }
+function PalForward(const a: TBytes): TBytes;
+var i, n: SizeInt; pr, pg, pb: Byte;
+begin
+  Result := Copy(a);
+  n := Length(a) div 3; pr := 0; pg := 0; pb := 0;
+  for i := 0 to n - 1 do begin
+    Result[3 * i] := Byte(a[3 * i] - pr);
+    Result[3 * i + 1] := Byte(Byte(a[3 * i + 1] - a[3 * i]) - Byte(pg - pr));
+    Result[3 * i + 2] := Byte(Byte(a[3 * i + 2] - a[3 * i + 1]) - Byte(pb - pg));
+    pr := a[3 * i]; pg := a[3 * i + 1]; pb := a[3 * i + 2];
+  end;
+end;
+
+function PalBackward(const a: TBytes): TBytes;
+var i, n: SizeInt; pr, pg, pb: Byte;
+begin
+  Result := Copy(a);
+  n := Length(a) div 3; pr := 0; pg := 0; pb := 0;
+  for i := 0 to n - 1 do begin
+    Result[3 * i] := Byte(a[3 * i] + pr);
+    Result[3 * i + 1] := Byte(Byte(a[3 * i + 1] + Byte(pg - pr)) + Result[3 * i]);
+    Result[3 * i + 2] := Byte(Byte(a[3 * i + 2] + Byte(pb - pg)) + Result[3 * i + 1]);
+    pr := Result[3 * i]; pg := Result[3 * i + 1]; pb := Result[3 * i + 2];
+  end;
+end;
 type
   { what Compress's verification knows of an image stream already: its
     inflated bytes and its deflate stream, which zlib's parameters were
@@ -631,9 +684,19 @@ var
 
   { the stream's version: the oldest that holds every image stream's recipe }
   function StreamVersionOf: Integer;
-  var s: SizeInt;
+  var s: SizeInt; pd: TBytes;
   begin
     Result := OLDEST_WRITTEN_VERSION;
+    { a palette: its colours' differences }
+    if maxVersion >= PAL_VERSION then begin
+      { only when the differences are other bytes: a palette they leave as it
+        is (all zeros) gains nothing, and its file stays an older version }
+      s := PalChunk(p);
+      if s >= 0 then begin
+        pd := PalForward(p.chunks[s].data);
+        if CompareByte(pd[0], p.chunks[s].data[0], Length(pd)) <> 0 then Result := PAL_VERSION;
+      end;
+    end;
     for s := 0 to High(p.streams) do
       if plans[s].mode in IMAGE_MODES then begin
         Result := Max(Result, RecipeVersion(plans[s].recipe));
@@ -653,9 +716,10 @@ var
   { the structure: the chunks (each one's own data, or its stream's
     number), the bytes after them, each stream's mode and parameters }
   function BuildMeta: TBytes;
-  var w: TWriter; i, s: SizeInt; c: TChunk; rb: TBytes; ver: Integer;
+  var w: TWriter; i, s, pc: SizeInt; c: TChunk; rb: TBytes; ver: Integer;
   begin
     ver := StreamVersionOf;
+    if ver >= PAL_VERSION then pc := PalChunk(p) else pc := -1;
     w := Default(TWriter);
     w.Put(Ord(p.kind));
     w.PutVar(Length(p.chunks));
@@ -668,6 +732,9 @@ var
       if c.stream >= 0 then begin
         w.PutVar(c.stream);
         if c.typ = CT_fdAT then PutBe32(w, c.seq);
+      end else if i = pc then begin
+        rb := PalForward(c.data);
+        w.PutBytes(rb, 0, Length(rb));
       end else
         w.PutBytes(c.data, 0, Length(c.data));
     end;
@@ -1170,6 +1237,12 @@ begin
     end;
     if not r.ok then Exit(Bad('bad structure'));
     p.chunks[i] := c;
+  end;
+  { the palette kept as its colours' differences (version 9), the chunks
+    all known now }
+  if stream[0] >= PAL_VERSION then begin
+    i := PalChunk(p);
+    if i >= 0 then p.chunks[i].data := PalBackward(p.chunks[i].data);
   end;
   len := r.GetVar(maxSmall);
   p.trailer := r.GetBytes(len);

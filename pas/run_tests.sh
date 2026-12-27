@@ -212,6 +212,10 @@ PPA_TEST_MAX=1 "$OUT/test_codec" "$PPA/tests/adam7" 11 | tail -1
 PPA_TEST_LEVEL=2 "$OUT/test_codec" "$PPA/tests/adam7" 11 | tail -1
 PPA_TEST_LEVEL=1 "$OUT/test_codec" "$PPA/tests/adam7" 11 | tail -1
 PPA_TEST_MODEL=adam "$OUT/test_codec" "$PPA/tests/adam7" 11 | tail -1
+# palettes of more than 16 colours (tests/pal): their PLTE as differences (stream version 9)
+"$OUT/test_codec" "$PPA/tests/pal" 2 | tail -1
+PPA_TEST_LEVEL=1 "$OUT/test_codec" "$PPA/tests/pal" 2 | tail -1
+PPA_TEST_MAX=1 "$OUT/test_codec" "$PPA/tests/pal" 2 | tail -1
 for d in "${dirs[@]}"; do "$OUT/test_codec" "$d" 1 | tail -1; done
 
 echo "== layer 7: the .ppa file and the command"
@@ -228,6 +232,9 @@ tail -1 "$OUT/damaged3.txt"; grep -q ', 0 failures' "$OUT/damaged3.txt"
 # the Adam7 model's decoder on damaged streams (tests/adam7, each sample with it)
 PPA_TEST_MODEL=adam "$OUT/test_format_fast" "$PPA/tests/adam7" > "$OUT/damaged7.txt" 2>&1 || { cat "$OUT/damaged7.txt"; exit 1; }
 tail -1 "$OUT/damaged7.txt"; grep -q ', 0 failures' "$OUT/damaged7.txt"
+# the palettes' differences (stream version 9) on damaged streams
+"$OUT/test_format_fast" "$PPA/tests/pal" > "$OUT/damaged9.txt" 2>&1 || { cat "$OUT/damaged9.txt"; exit 1; }
+tail -1 "$OUT/damaged9.txt"; grep -q ', 0 failures' "$OUT/damaged9.txt"
 $FPC -O3 -dPPA_FAST -dPJA_FAST -Fu"$PAS" -Fi"$PAS" -Fu"$PPA/vendor/pja/pas" -Fi"$PPA/vendor/pja/pas" -Fo"$OUT/c" -FU"$OUT/cli" -o"$OUT/ppa" "$PAS/ppacli.pas" > "$OUT/fpc.log" 2>&1 \
   || { cat "$OUT/fpc.log"; exit 1; }
 (cd "$PPA" && sh pas/tests/cli.sh "$OUT/ppa" "$OUT/clitest")
@@ -246,6 +253,20 @@ for f in "$OUT/budget/b/"*.ppa; do
   nb=$((nb + 1))
 done
 echo "budget of tables at 1 MiB, 4 threads: $nb files, the same .ppa, every one back"
+# tests/pal: written as stream version 9 (PAL_VERSION) at every level, and back;
+# tests/png's 16-colour palette stays an older version (nothing to gain)
+rm -rf "$OUT/pal"; mkdir -p "$OUT/pal/x"
+for lv in 1 3 5; do
+  "$OUT/ppa" a -$lv -q -f -o "$OUT/pal/" "$PPA"/tests/pal/*.png "$PPA/tests/png/palette.png"
+  "$OUT/ppa" x -q -f -o "$OUT/pal/x/" "$OUT/pal/"*.ppa
+  for f in "$PPA"/tests/pal/*.png "$PPA/tests/png/palette.png"; do
+    b=$(basename "$f" .png)
+    cmp -s "$f" "$OUT/pal/x/$b.png" || { echo "pal: $b not back at -$lv"; exit 1; }
+    v=$("$OUT/ppa" info "$OUT/pal/$b.ppa" | sed -n 's/.*stream_version: //p')
+    case $b in palette) [ "$v" -lt 9 ] ;; *) [ "$v" = 9 ] ;; esac || { echo "pal: $b at -$lv is stream version $v"; exit 1; }
+  done
+done
+echo "palettes: tests/pal as stream version 9 at -1, -3 and -5, palette.png (16 colours) older, every file back"
 # the samples inside the binary (ppa selftest) are this code's .ppa
 python3 "$PPA/tools/gen_selftest.py" --check "$OUT/ppa"
 

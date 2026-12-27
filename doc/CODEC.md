@@ -214,7 +214,7 @@ with a prototype of each when the ZPAQL is written.
 ## Layer 6: the stream
 
 `ppacodec.Compress` takes a whole file. The stream is one version byte
-(`STREAM_VERSION`: 8 since 0.9.2, an interlaced image coded flat; 7 since 0.8.0, the Adam7 model, the slow model's second form and kind 2's zlib-ng, versions 4 to 6 the
+(`STREAM_VERSION`: 9 since 0.9.4, a file's only palette, of more than 16 colours, as its colours' differences; 8 since 0.9.2, an interlaced image coded flat; 7 since 0.8.0, the Adam7 model, the slow model's second form and kind 2's zlib-ng, versions 4 to 6 the
 deflate recipes of libdeflate and zopfli (below); 3 since 0.3.0, each image's deflate recipe of any kind;
 2 since 0.1.1, the static model's 320 contexts; 1, PPA 0.1.0's; all still
 read; a file is written with the oldest version that holds it, never newer
@@ -347,7 +347,18 @@ above 15). `u32 BE` is 4 bytes, big-endian.
      belongs to an image stream; any other bit refused), its CRC (`u32 BE`)
      only when bit 0 is clear, then with bit 1 the image stream's number
      (*varint*; an fdAT's sequence number follows, `u32 BE`), without it
-     the chunk's data;
+     the chunk's data. From version 9 the file's PLTE, when it is its only
+     one and of more than 48 bytes (16 colours), is kept as its colours'
+     differences (`PalForward`; the reader undoes it once every chunk is
+     read): for
+     each whole entry, its red less the entry before's red; its green
+     less its red, less the entry before's green less red; its blue less
+     its green, less the entry before's blue less green; modulo 256, the
+     entry before the first (0, 0, 0); a last entry of fewer than 3 bytes
+     as it is. A palette of 16 colours or fewer, one the differences leave
+     as it is (all zeros: its file is not version 9), a file of more than one
+     PLTE (an MNG's frames: the byte model finds their copies better as
+     they are), and every palette below version 9, as it is;
    - the bytes after the end chunk: their length (*varint*) and the bytes;
    - the image stream count (*varint*, at most the chunk count); for each,
      its kind (a byte: 0 IDAT, 1 fdAT, 2 JDAT, 3 JDAA), the chunk of its

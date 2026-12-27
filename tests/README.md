@@ -19,6 +19,15 @@ suites flip every bit of them.
 | `color.jng`, `alpha.jng` | JNG as ImageMagick writes it: colour only (JDAT), and with an alpha channel (IDAT) |
 | `anim.mng` | an MNG of 3 frames as ImageMagick writes it, each an embedded PNG |
 
+## `pal/`
+
+Palettes of more than 16 colours, which codec stream version 9 keeps as
+their colours' differences, made from formulas by `tests/mkpal.py` (the
+same bytes each time: `python3 tests/mkpal.py tests/pal`):
+`gray_ramp256.png` (a gray ramp of 256 entries) and `colours40_trns.png`
+(40 colours along two ramps and a few apart, 5 of them transparent, and a
+tEXt).
+
 ## `ppa1/`
 
 `.ppa` files written by PPA 0.1.0 (its release binary, `PPA_TEST_KEEP_STREAM=1`,

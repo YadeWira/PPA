@@ -276,15 +276,23 @@ end;
   8 when an interlaced image of 8 or 16 bits is coded flat: with maxVersion
   7, version 7 at most, the same stream as the default's when that is not
   version 8, and a version 8 stream read as version 7 does not give the
-  file. Each stream, verified as it is made, decompresses to the file. }
+  file. Version 9 when the file's only palette has more than 16 colours:
+  with maxVersion 8, version 8 at most, the same stream as the default's
+  when that is not version 9, and a version 9 stream read as version 8
+  does not give the file. Each stream, verified as it is made,
+  decompresses to the file. }
 procedure CheckCodec(const d: TBytes; const name: string);
-var s0, s2, s3, s4, s5, s6, s7, s8, back: TBytes; why: string; stats: TCodecStats; t0, t2, t3, t4, t5, t6, t7: Boolean;
+var s0, s2, s3, s4, s5, s6, s7, s8, s8m, back: TBytes; why: string; stats: TCodecStats; t0, t2, t3, t4, t5, t6, t7, t8: Boolean;
 begin
   t0 := Compress(d, s0, why, stats, True, 1);
   t7 := Compress(d, s7, why, stats, True, 1, -1, 7);
   if t0 <> t7 then Fail('Compress takes the file with maxVersion 7 and not by default: ' + name);
   if t7 and not (s7[0] in [2, 3, 4, 5, 6, 7]) then Fail('Compress with maxVersion 7 wrote another version: ' + name);
   if t0 and (s0[0] <= 7) and not Same(s0, s7) then Fail('a version 2 to 7 stream differs with maxVersion 7: ' + name);
+  t8 := Compress(d, s8m, why, stats, True, 1, -1, 8);
+  if t0 <> t8 then Fail('Compress takes the file with maxVersion 8 and not by default: ' + name);
+  if t8 and not (s8m[0] in [2, 3, 4, 5, 6, 7, 8]) then Fail('Compress with maxVersion 8 wrote another version: ' + name);
+  if t0 and (s0[0] <= 8) and not Same(s0, s8m) then Fail('a version 2 to 8 stream differs with maxVersion 8: ' + name);
   t2 := Compress(d, s2, why, stats, True, 1, -1, 2);
   t3 := Compress(d, s3, why, stats, True, 1, -1, 3);
   t4 := Compress(d, s4, why, stats, True, 1, -1, 4);
@@ -300,7 +308,7 @@ begin
   if t0 and (s0[0] <= 4) and not Same(s0, s4) then Fail('a version 2 to 4 stream differs with maxVersion 4: ' + name);
   if t2 and (s2[0] <> 2) then Fail('Compress with maxVersion 2 wrote another version: ' + name);
   if t3 and not (s3[0] in [2, 3]) then Fail('Compress with maxVersion 3 wrote another version: ' + name);
-  if t0 and not (s0[0] in [2, 3, 4, 5, 6, 7, 8]) then Fail('Compress wrote a version other than 2 to 8: ' + name);
+  if t0 and not (s0[0] in [2, 3, 4, 5, 6, 7, 8, 9]) then Fail('Compress wrote a version other than 2 to 9: ' + name);
   if t0 and (s0[0] = 2) and not Same(s0, s2) then Fail('a version 2 stream differs with maxVersion 2: ' + name);
   if t0 and (s0[0] <= 3) and not Same(s0, s3) then Fail('a version 2 or 3 stream differs with maxVersion 3: ' + name);
   if t0 then begin
@@ -312,6 +320,12 @@ begin
       s8 := Copy(s0, 0, Length(s0));
       s8[0] := 7;
       if Decompress(s8, Length(d), back, why) and Same(back, d) then Fail('a version 8 stream read as version 7 gives the file: ' + name);
+    end;
+    if s0[0] = 9 then begin
+      if not Decompress(s8m, Length(d), back, why) or not Same(back, d) then Fail('the version 8 stream does not come back: ' + name);
+      s8 := Copy(s0, 0, Length(s0));
+      s8[0] := 8;
+      if Decompress(s8, Length(d), back, why) and Same(back, d) then Fail('a version 9 stream read as version 8 gives the file: ' + name);
     end;
     if not Decompress(s0, Length(d), back, why) or not Same(back, d) then Fail('the default stream does not come back: ' + name);
     if not Decompress(s2, Length(d), back, why) or not Same(back, d) then Fail('the version 2 stream does not come back: ' + name);
