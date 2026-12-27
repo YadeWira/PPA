@@ -1,4 +1,4 @@
-# Every platform PPA supports (the same six as PJA) builds the C part with
+# Every platform PPA is tested on (the same five as PJA) builds the C part with
 # its C compiler (CC), the command and the layer tests
 # and runs them on the repository's samples (.github/test.sh), builds
 # libppa and runs its C test (Linux and Windows x64: through 7-Zip too),
@@ -6,6 +6,7 @@
 # hash of what they found; the last job checks that it is the same
 # everywhere. Linux x86-64 also runs the full suite (pas/run_tests.sh),
 # damage tests included.
+# macOS is not here: its support is theoretical (macos.yml, run by hand).
 name: CI
 
 on:
@@ -87,19 +88,6 @@ jobs:
           name: hash-linux-x86
           path: hash.txt
 
-  macos-arm64:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Free Pascal
-        run: brew install fpc
-      - name: Test
-        run: sh .github/test.sh
-      - uses: actions/upload-artifact@v4
-        with:
-          name: hash-macos-arm64
-          path: hash.txt
-
   windows-x64:
     runs-on: windows-latest
     steps:
@@ -179,7 +167,7 @@ jobs:
             build/ci/lib/test_lib.exe
 
   determinism:
-    needs: [linux-x64, linux-arm64, linux-x86, macos-arm64, windows-x64, windows-x86]
+    needs: [linux-x64, linux-arm64, linux-x86, windows-x64, windows-x86]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

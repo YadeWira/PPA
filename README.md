@@ -70,9 +70,11 @@ stream goes through as bytes, as anything else; `ppa info` says why
 ## Install
 
 From the [latest release][relLink]: Linux (x86-64, x86, arm64; glibc 2.34
-or later), macOS (Apple silicon) or Windows (x64, and x86 from XP on); a
-`.ppa` made on one opens on any other ([installing][wInstall],
-[platforms][wPlat], [the manual](doc/CLI.md)).
+or later) or Windows (x64, and x86 from XP on); a `.ppa` made on one opens
+on any other ([installing][wInstall], [platforms][wPlat], [the
+manual](doc/CLI.md)). macOS (Apple silicon) is supported in theory only:
+releases are not tested there, and its binaries come when GitHub has a
+machine for them.
 
 ```sh
 ppa a *.png --output-dir=packed   # compress many
@@ -88,7 +90,7 @@ and WebP-lossless) and [precomp](https://github.com/schnaader/precomp-cpp)
 0.4.7 (preflate and LZMA), one file at a time; each set's whole output
 against its input, every file extracted and compared ([details][wComp]).
 
-| set | files | size | packPNG 2.0n | precomp 0.4.7 | PPA 0.9.3 |
+| set | files | size | packPNG 2.0n | precomp 0.4.7 | PPA 0.9.4 |
 |---|---|---|---|---|---|
 | the PNG family of a sample corpus (PNG, APNG, MNG, JNG, CgBI) | 70 | 32.9 MB | 76.99% | 97.81% | **54.55%** |
 | photos as PNG (1.3 to 2.9 MP) | 20 | 40.3 MB | 73.92% | 103.62% | **58.76%** |
@@ -174,7 +176,7 @@ x86 for 32-bit) in the `Codecs` folder next to 7-Zip, and
 (in 7-Zip's window: **Parameters** `0=PPA 1=LZMA2`). PPA goes first in the
 chain as a filter: it recompresses the PNG, MNG and JNG files of the solid
 block and passes every other byte on. Extracting needs the plugin too
-(7-Zip 23 or later on Linux and macOS; [details][wLib]). The same library
+(7-Zip 23 or later on Linux; [details][wLib]). The same library
 is a C API (`ppa.h`) for any program, also for loose deflate streams (a
 PDF's, a ZIP's): their bytes and a recipe, and back bit for bit
 (`ppa_deflate_*`).

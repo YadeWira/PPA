@@ -184,16 +184,16 @@ fails while it is not current.
 ### `ppa --version`
 
 ```
-ppa 0.9.3
-stream_version: 7
+ppa 0.9.4
+stream_version: 9
 format_version: 1
-commit: b884ca7
-built: 2026/11/16
+commit: 7f4a08f
+built: 2026/12/27
 fpc: 3.2.2
 c_compiler: gcc 14.2.0
-c_simd: sse2
+c_simd: sse2, sse4.1 (the slow model)
 target: x86_64-linux
-system: Linux 6.12.116+deb13-amd64 x86_64
+system: Linux 6.12.122+deb13-amd64 x86_64
 cpu: Intel(R) Xeon(R) CPU E5-2697A v4 @ 2.60GHz
 code_path: c
 jpeg_model_simd: sse4.1 avx2
