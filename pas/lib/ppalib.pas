@@ -22,7 +22,7 @@ library ppa;
 
 uses
   {$ifdef unix}cthreads,{$endif}{$ifdef windows}ppaheap,{$endif}
-  Classes, SysUtils, ppacpu, ppaformat, ppacodec, ppasysinfo, ppastage, pjamodel, ppadeflctx;
+  Classes, SysUtils, ppacpu, ppaformat, ppacodec, ppasysinfo, ppastage, pjamodel, ppadeflctx, pjareserve;
 
 {$L ppafilter.o}
 {$L ppa7z.o}
@@ -84,6 +84,7 @@ type
     args: PChar;
     argsSize: SizeUInt;
     wline: PWideChar;
+    room: function: LongInt; cdecl;
   end;
   { 7-Zip's calling convention for its exports and interfaces }
   HRESULT = LongInt;
@@ -176,6 +177,12 @@ begin
   except
     h.args := nil; h.argsSize := 0; h.wline := nil;
   end;
+end;
+
+{ ppa7z.c asks it first in every call of 7-Zip's }
+function CallRoom: LongInt; cdecl;
+begin
+  Result := Ord(RoomForCall);
 end;
 
 function HostAlloc(size: SizeUInt): Pointer; cdecl;
@@ -307,7 +314,7 @@ begin
 end;
 
 function OpenPool(threads, packing: LongInt): Pointer; cdecl;
-var p: TPool; k: Integer;
+var p: TPool; k: Integer; room: Pointer;
 begin
   Result := nil;
   p := nil;
@@ -325,7 +332,18 @@ begin
       with the ones it gave; with none, the failure below }
     for k := 0 to threads - 1 do begin
       try
-        p.workers[k] := TPoolThread.Create(True);
+        { its room held first (pjareserve), and its stack committed at once }
+        if not HoldRoom(room) then raise EThread.Create('no memory for a thread');
+        OurThread(True);
+        try
+          p.workers[k] := TPoolThread.Create(True);
+        except
+          OurThread(False);
+          if room <> nil then ThreadStarting(room);
+          raise;
+        end;
+        OurThread(False);
+        ThreadBegun;
       except
         on EThread do begin
           if k = 0 then raise;
@@ -334,7 +352,9 @@ begin
         end;
       end;
       p.workers[k].pool := p;
+      ThreadStarting(room);
       p.workers[k].Start;
+      ThreadStarted;
     end;
     Result := p;
   except
@@ -358,7 +378,18 @@ var p: TPool;
 begin
   p := TPool(pool);
   EnterCriticalSection(p.lock);
-  if p.count = Length(p.queue) then SetLength(p.queue, 2 * Length(p.queue));
+  if p.count = Length(p.queue) then
+    try
+      SetLength(p.queue, 2 * Length(p.queue));
+    except
+      { no memory for a longer queue: this one here and now }
+      LeaveCriticalSection(p.lock);
+      RunJob(job^, p.packing, job^.threads, p.level);
+      { this is the host's thread, and nothing frees its models when it ends }
+      GiveBackModels;
+      InterLockedExchange(job^.done, 1);
+      Exit;
+    end;
   p.queue[p.count] := job;
   Inc(p.count);
   LeaveCriticalSection(p.lock);
@@ -397,14 +428,10 @@ end;
 { ppa_compress and ppa_decompress run the codec on the caller's thread.
   out and outSize are pointers, not out parameters, so that a null one is
   an error and not a crash. }
-function ppa_compress_level(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
-                            threads, level: LongInt): LongInt; cdecl;
+function DoCompress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
+                    threads, level: LongInt): LongInt;
 var ppa: TBytes; stored: Boolean; why: string;
 begin
-  if (output = nil) or (outSize = nil) then Exit(PPA_E_ARG);
-  output^ := nil; outSize^ := 0;
-  if (input = nil) and (size > 0) then Exit(PPA_E_ARG);
-  if (level < LEVEL_FASTEST) or (level > LEVEL_MAX) then Exit(PPA_E_ARG);
   threads := Threads1to64(threads);
   try
     try
@@ -421,19 +448,29 @@ begin
   end;
 end;
 
+{ the exports check their room (pjareserve) before anything with strings or
+  arrays, so the work is in a function of its own }
+function ppa_compress_level(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
+                            threads, level: LongInt): LongInt; cdecl;
+begin
+  if (output = nil) or (outSize = nil) then Exit(PPA_E_ARG);
+  output^ := nil; outSize^ := 0;
+  if (input = nil) and (size > 0) then Exit(PPA_E_ARG);
+  if (level < LEVEL_FASTEST) or (level > LEVEL_MAX) then Exit(PPA_E_ARG);
+  if not RoomForCall then Exit(PPA_E_MEMORY);
+  Result := DoCompress(input, size, output, outSize, threads, level);
+end;
+
 function ppa_compress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
                       threads: LongInt): LongInt; cdecl;
 begin
   Result := ppa_compress_level(input, size, output, outSize, threads, LEVEL_DEFAULT);
 end;
 
-function ppa_decompress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
-                        maxSize: SizeUInt; threads: LongInt): LongInt; cdecl;
+function DoDecompress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
+                      maxSize: SizeUInt; threads: LongInt): LongInt;
 var original: TBytes; desc: TDescriptor; e: TFormatError; detail: string; cap: QWord;
 begin
-  if (output = nil) or (outSize = nil) then Exit(PPA_E_ARG);
-  output^ := nil; outSize^ := 0;
-  if (input = nil) and (size > 0) then Exit(PPA_E_ARG);
   threads := Threads1to64(threads);
   cap := MAX_ORIGINAL;
   if (maxSize > 0) and (maxSize < cap) then cap := maxSize;
@@ -457,15 +494,28 @@ begin
   end;
 end;
 
+function ppa_decompress(input: PByte; size: SizeUInt; output: PPByte; outSize: PSizeUInt;
+                        maxSize: SizeUInt; threads: LongInt): LongInt; cdecl;
+begin
+  if (output = nil) or (outSize = nil) then Exit(PPA_E_ARG);
+  output^ := nil; outSize^ := 0;
+  if (input = nil) and (size > 0) then Exit(PPA_E_ARG);
+  if not RoomForCall then Exit(PPA_E_MEMORY);
+  Result := DoDecompress(input, size, output, outSize, maxSize, threads);
+end;
+
+{ the caller's thread may have no threadvars yet, and no memory for them:
+  then it is freed by the next call (pjareserve) }
 procedure ppa_free(p: Pointer); cdecl;
 begin
-  FreeMem(p);
+  FreeOrLater(p);
 end;
 
 function ppa_filter_encode_level(read: TReadFn; readCtx: Pointer; write: TWriteFn; writeCtx: Pointer;
                                  threads, level: LongInt): LongInt; cdecl;
 begin
   if (level < LEVEL_FASTEST) or (level > LEVEL_MAX) then Exit(PPA_E_ARG);
+  if not RoomForCall then Exit(PPA_E_MEMORY);
   try
     Result := ppafilter_encode(read, readCtx, write, writeCtx, Threads1to64(threads), level);
   except
@@ -476,6 +526,7 @@ end;
 function ppa_filter_encode(read: TReadFn; readCtx: Pointer; write: TWriteFn; writeCtx: Pointer;
                            threads: LongInt): LongInt; cdecl;
 begin
+  if not RoomForCall then Exit(PPA_E_MEMORY);
   try
     Result := ppafilter_encode(read, readCtx, write, writeCtx, Threads1to64(threads), LEVEL_DEFAULT);
   except
@@ -486,6 +537,7 @@ end;
 function ppa_filter_decode(read: TReadFn; readCtx: Pointer; write: TWriteFn; writeCtx: Pointer;
                            threads: LongInt): LongInt; cdecl;
 begin
+  if not RoomForCall then Exit(PPA_E_MEMORY);
   try
     Result := ppafilter_decode(read, readCtx, write, writeCtx, Threads1to64(threads));
   except
@@ -497,6 +549,7 @@ end;
 
 function ppa_deflate_ctx_new(maxPlain: SizeUInt): Pointer; cdecl;
 begin
+  if not RoomForCall then Exit(nil);
   try
     Result := TDeflCtx.Create(maxPlain);
   except
@@ -506,23 +559,20 @@ end;
 
 procedure ppa_deflate_ctx_free(ctx: Pointer); cdecl;
 begin
+  { with no room even for an exception the context stays: a leak, not the
+    end of the host }
+  if not RoomForCall then Exit;
   try
     TDeflCtx(ctx).Free;
   except
   end;
 end;
 
-function ppa_deflate_analyze(ctx: Pointer; input: PByte; size: SizeUInt; flags: LongInt;
+function DoAnalyze(ctx: Pointer; input: PByte; size: SizeUInt; flags: LongInt;
   plain: PPByte; plainSize: PSizeUInt; recipe: PPByte; recipeSize: PSizeUInt;
-  consumed, errPos: PSizeUInt): LongInt; cdecl;
+  consumed, errPos: PSizeUInt): LongInt;
 var pl, rc: TBytes; cons, ep: SizeUInt;
 begin
-  if (ctx = nil) or (plain = nil) or (plainSize = nil) or (recipe = nil) or (recipeSize = nil) then
-    Exit(PPA_E_ARG);
-  plain^ := nil; plainSize^ := 0; recipe^ := nil; recipeSize^ := 0;
-  if consumed <> nil then consumed^ := 0;
-  if errPos <> nil then errPos^ := 0;
-  if (input = nil) and (size > 0) then Exit(PPA_E_ARG);
   cons := 0; ep := 0;
   try
     Result := TDeflCtx(ctx).Analyze(input, size, flags, pl, rc, cons, ep);
@@ -541,14 +591,24 @@ begin
   end;
 end;
 
-function ppa_deflate_rebuild(ctx: Pointer; plain: PByte; plainSize: SizeUInt; recipe: PByte; recipeSize: SizeUInt;
-  maxOut: SizeUInt; output: PPByte; outSize: PSizeUInt; errPos: PSizeUInt): LongInt; cdecl;
+function ppa_deflate_analyze(ctx: Pointer; input: PByte; size: SizeUInt; flags: LongInt;
+  plain: PPByte; plainSize: PSizeUInt; recipe: PPByte; recipeSize: PSizeUInt;
+  consumed, errPos: PSizeUInt): LongInt; cdecl;
+begin
+  if (ctx = nil) or (plain = nil) or (plainSize = nil) or (recipe = nil) or (recipeSize = nil) then
+    Exit(PPA_E_ARG);
+  plain^ := nil; plainSize^ := 0; recipe^ := nil; recipeSize^ := 0;
+  if consumed <> nil then consumed^ := 0;
+  if errPos <> nil then errPos^ := 0;
+  if (input = nil) and (size > 0) then Exit(PPA_E_ARG);
+  if not RoomForCall then Exit(PPA_E_MEMORY);
+  Result := DoAnalyze(ctx, input, size, flags, plain, plainSize, recipe, recipeSize, consumed, errPos);
+end;
+
+function DoRebuild(ctx: Pointer; plain: PByte; plainSize: SizeUInt; recipe: PByte; recipeSize: SizeUInt;
+  maxOut: SizeUInt; output: PPByte; outSize: PSizeUInt; errPos: PSizeUInt): LongInt;
 var st: TBytes; ep: SizeUInt; c: TDeflCtx;
 begin
-  if (output = nil) or (outSize = nil) then Exit(PPA_E_ARG);
-  output^ := nil; outSize^ := 0;
-  if errPos <> nil then errPos^ := 0;
-  if ((plain = nil) and (plainSize > 0)) or ((recipe = nil) and (recipeSize > 0)) then Exit(PPA_E_ARG);
   ep := 0;
   c := nil;
   try
@@ -564,6 +624,17 @@ begin
   except
     Result := PPA_E_MEMORY;
   end;
+end;
+
+function ppa_deflate_rebuild(ctx: Pointer; plain: PByte; plainSize: SizeUInt; recipe: PByte; recipeSize: SizeUInt;
+  maxOut: SizeUInt; output: PPByte; outSize: PSizeUInt; errPos: PSizeUInt): LongInt; cdecl;
+begin
+  if (output = nil) or (outSize = nil) then Exit(PPA_E_ARG);
+  output^ := nil; outSize^ := 0;
+  if errPos <> nil then errPos^ := 0;
+  if ((plain = nil) and (plainSize > 0)) or ((recipe = nil) and (recipeSize > 0)) then Exit(PPA_E_ARG);
+  if not RoomForCall then Exit(PPA_E_MEMORY);
+  Result := DoRebuild(ctx, plain, plainSize, recipe, recipeSize, maxOut, output, outSize, errPos);
 end;
 
 { the 7-Zip plugin's exports: STDAPI, __stdcall on Windows x86 }
@@ -606,6 +677,9 @@ exports
   GetNumberOfMethods, GetMethodProperty, CreateDecoder, CreateEncoder, CreateObject, GetModuleProp;
 
 begin
+  { out of memory an error, never the end of the host (pjareserve; on
+    Windows over ppaheap, which gives nil) }
+  InstallReserve({$ifdef windows}True{$endif});
   IsMultiThread := True;
   { the command's test settings, whatever the host's environment says }
   ResetTestSettings;
@@ -621,7 +695,8 @@ begin
   ppafilter_host(host);
   host7z.bstr := @MakeBstr;
   host7z.alloc := @HostAlloc;
-  host7z.release := @HostRelease;
+  host7z.release := @ppa_free;
+  host7z.room := @CallRoom;
   { 7-Zip on 32 bits: fewer, each file's slow model takes about 140 MB }
   host7z.cpus := CpuCount;
   host7z.threads := host7z.cpus;

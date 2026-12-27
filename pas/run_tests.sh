@@ -298,6 +298,10 @@ python3 "$PAS/tests/probe_ppa2.py" "$OUT/ppa_plugin.so" "$PPA"/tests/png/*.jng "
 # models of a JNG) given back, the memory flat round after round
 python3 "$PAS/tests/check_plugin_threads.py" "$OUT/ppa_plugin.so" 1 "$PPA/tests/jng/alpha8.jng"
 python3 "$PAS/tests/check_plugin_threads.py" "$OUT/ppa_plugin.so" 0 "$PPA/tests/png/rgb8.png"
+# and with little memory left: an error, never the end of the process
+# (PJA's pjareserve; ppa1 and ppa2)
+python3 "$PAS/tests/check_low_memory.py" "$OUT/ppa_plugin.so" "$PPA/tests/png/rgba8.png"
+python3 "$PAS/tests/check_low_memory.py" "$OUT/ppa_plugin.so" "$PPA/tests/png/color.jng"
 # ppa3: the files ppa1 takes, each image static or fast, through the plugin
 # and its ZPAQL; the fast model's ZPAQL against PPA's own decoder, image by
 # image (dump_streams with every image of the fast model)

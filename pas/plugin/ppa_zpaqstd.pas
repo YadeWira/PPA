@@ -82,7 +82,7 @@ library ppa_zpaqstd;
 
 uses
   {$ifdef unix}cthreads,{$endif}{$ifdef windows}ppaheap,{$endif}
-  SysUtils, ppacodec, ppasysinfo, ppastage, ppazpaqlargs, pjamodel;
+  SysUtils, ppacodec, ppasysinfo, ppastage, ppazpaqlargs, pjamodel, pjareserve;
 
 const
   ZS_CODEC_ABI = 1;
@@ -146,10 +146,12 @@ begin
   try ParkThreadModels; except end;
 end;
 
-{ a call starts: the threads its file gets; Leave when it ends }
+{ a call starts: the threads its file gets; Leave when it ends. 0: there
+  is no memory even for a call's exceptions (pjareserve), and no Leave }
 function Enter: Integer;
 var k: LongInt;
 begin
+  if not RoomForCall then Exit(0);
   ModelsIn;
   k := InterLockedIncrement(Running);
   if k < 1 then k := 1;
@@ -222,21 +224,21 @@ end;
 function CodecCompress(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt; level: LongInt): Int64; cdecl;
 var t: Integer;
 begin
-  t := Enter;
+  t := Enter; if t = 0 then Exit(ZS_ERR_MEMORY);
   try Result := CompressIn(src, n, dst, cap, t, False); finally Leave; end;
 end;
 
 function CodecCompress2(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt; level: LongInt): Int64; cdecl;
 var t: Integer;
 begin
-  t := Enter;
+  t := Enter; if t = 0 then Exit(ZS_ERR_MEMORY);
   try Result := CompressIn(src, n, dst, cap, t, True); finally Leave; end;
 end;
 
 function CodecCompress3(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt; level: LongInt): Int64; cdecl;
 var t: Integer;
 begin
-  t := Enter;
+  t := Enter; if t = 0 then Exit(ZS_ERR_MEMORY);
   try Result := CompressIn(src, n, dst, cap, t, False, True); finally Leave; end;
 end;
 
@@ -262,7 +264,7 @@ end;
 function CodecDecompress(src: Pointer; n: SizeUInt; dst: Pointer; cap: SizeUInt; param: LongInt): Int64; cdecl;
 var t: Integer;
 begin
-  t := Enter;
+  t := Enter; if t = 0 then Exit(ZS_ERR_MEMORY);
   try Result := DecompressIn(src, n, dst, cap, t); finally Leave; end;
 end;
 
@@ -305,20 +307,36 @@ begin
   end;
 end;
 
+{ a query with no memory even for its exceptions (pjareserve): what says
+  nothing (a file not weighed is not taken), without a look at the bytes }
+function NoRoom(what: LongInt; fast: Boolean): Int64;
+begin
+  case what of
+    ZS_QUERY_SEGMENTS: Result := 1;
+    ZS_QUERY_WEIGHT: Result := 0;
+    ZS_QUERY_GROUP_WEIGHT: if fast then Result := PPA3_GROUP_WEIGHT else Result := PPA1_GROUP_WEIGHT;
+  else
+    Result := -1;
+  end;
+end;
+
 function CodecQuery(what: LongInt; src: Pointer; n: SizeUInt): Int64; cdecl;
 begin
+  if not RoomForCall then Exit(NoRoom(what, False));
   ModelsIn;
   try Result := QueryOf(what, src, n, False); finally ModelsOut; end;
 end;
 
 function CodecQuery2(what: LongInt; src: Pointer; n: SizeUInt): Int64; cdecl;
 begin
+  if not RoomForCall then Exit(NoRoom(what, False));
   ModelsIn;
   try Result := QueryOf(what, src, n, True); finally ModelsOut; end;
 end;
 
 function CodecQuery3(what: LongInt; src: Pointer; n: SizeUInt): Int64; cdecl;
 begin
+  if not RoomForCall then Exit(NoRoom(what, True));
   ModelsIn;
   try Result := QueryOf(what, src, n, False, True); finally ModelsOut; end;
 end;
@@ -327,7 +345,7 @@ end;
   JNG: by its signature) ppa1 does not take, which zpaq-std 2.9.0's +rcmd
   stores with the card's fallback_ma / fallback_m (older zpaq-std and runs
   without +rcmd read 2 as 0); 0: anything else }
-function zpaqstd_detect_v1(codecName: PChar; src: Pointer; n: SizeUInt): LongInt; cdecl;
+function DoDetect(codecName: PChar; src: Pointer; n: SizeUInt): LongInt;
 const TAIL: array[0..6] of Byte = ($4E, $47, $0D, $0A, $1A, $0A, 0);
 var why: string; p: PByte; k: Integer; isFamily, jng, fast: Boolean;
 begin
@@ -363,6 +381,13 @@ begin
   finally
     ModelsOut;
   end;
+end;
+
+{ apart from DoDetect: the room is looked at before its string (pjareserve) }
+function zpaqstd_detect_v1(codecName: PChar; src: Pointer; n: SizeUInt): LongInt; cdecl;
+begin
+  if not RoomForCall then Exit(0);
+  Result := DoDetect(codecName, src, n);
 end;
 
 const
@@ -518,6 +543,9 @@ exports
 {$endif}
 
 begin
+  { out of memory an error, never the end of zpaq-std (pjareserve; on
+    Windows over ppaheap, which gives nil) }
+  InstallReserve({$ifdef windows}True{$endif});
   IsMultiThread := True;
   { the command's test settings, whatever zpaq-std's environment says:
     PPA_TEST_BAND_BYTES would make streams the ZPAQL cuts otherwise }

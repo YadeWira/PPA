@@ -67,6 +67,7 @@ typedef struct {
   const char *args;
   size_t args_size;
   const uint16_t *wline;
+  int (*room)(void);  /* 0: no memory even for a call's own needs (pjareserve) */
 } host7z_t;
 static host7z_t H7;
 static int cmdline_mt(const host7z_t *h);
@@ -388,6 +389,7 @@ static HRESULT COMCALL c_code(coder_t *c, instream_t *in, outstream_t *out, cons
                               const uint64_t *out_size, progress_t *progress) {
   (void)in_size; (void)out_size;
   if (!in || !out) return E_INVALIDARG;
+  if (!H7.room()) return E_OUTOFMEMORY;
   run_t r = {progress, 0, 0, REPORT_EVERY, S_OK};
   io_t io = {in, out, &r};
   int res = c->encode ? ppafilter_encode(io_read, &io, io_write, &io, c->threads, c->level)
@@ -443,6 +445,7 @@ static HRESULT new_coder(uint32_t index, int encode, const guid_t *iid, void **o
   if (!out) return E_INVALIDARG;
   *out = 0;
   if (index >= NUM_METHODS) return CLASS_E_CLASSNOTAVAILABLE;
+  if (!H7.room()) return E_OUTOFMEMORY;
   coder_t *c = H7.alloc(sizeof *c);
   if (!c) return E_OUTOFMEMORY;
   c->streams = (int)METHODS[index].streams;

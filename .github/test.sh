@@ -133,6 +133,27 @@ ${CC:-cc} -O2 -Ipas/lib pas/lib/test_lib.c -o "$OUT/lib/test_lib$EXE" "$LIBF" $R
 PPA_TEST_BAND_BYTES=4096 PPA_TEST_MODEL=slow PPA_NOC=1 "$OUT/lib/test_lib$EXE" tests/png/* README.md > "$OUT/lib/test.txt" \
   || { cat "$OUT/lib/test.txt"; echo "FAIL: libppa's test"; exit 1; }
 tail -3 "$OUT/lib/test.txt"
+# with little memory left (Linux: RLIMIT_AS and RLIMIT_DATA): an error,
+# never the end of the host (PJA's pjareserve, which the library installs;
+# a 64-bit Python does not load the 32-bit library, which the test above did)
+if [ "$(uname -s)" = Linux ] && python3 -c 'import ctypes, sys; ctypes.CDLL(sys.argv[1])' "$LIBF" 2> /dev/null; then
+  PPA_TEST_THREADS=4 python3 pas/tests/check_low_memory.py "$LIBF" tests/png/rgba8.png \
+    || { echo "FAIL: libppa with little memory"; exit 1; }
+fi
+# the same on Windows, whose heap and threads are other ones (0.9.3's could
+# write past a block into the host's heap there)
+case "$LIBF" in *.dll)
+  L="$OUT/lowmem"; rm -rf "$L"; mkdir -p "$L"
+  ${CC:-cc} -O1 -static pas/tests/low_memory_win.c -o "$L/low_memory.exe" -lpsapi \
+    || { echo "FAIL: low_memory_win.c did not build"; exit 1; }
+  cp "$LIBF" "$L/lib.dll"
+  LM=
+  for t in 1 4; do
+    cp tests/png/rgba8.png "$L/rgba$t.png"
+    (cd "$L" && ./low_memory.exe lib.dll "rgba$t.png" $t 0 80000 200) & LM="$LM $!"
+  done
+  for p in $LM; do wait "$p" || { echo "FAIL: libppa with little memory"; exit 1; }; done ;;
+esac
 # one deflate stream at a time (ppa_deflate_*): the golden vectors at level
 # 1 (no zopfli: its search takes seconds a stream), two of zopfli's at the
 # default (20 s); their recipes the same on every platform (hash.txt)
