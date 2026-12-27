@@ -39,7 +39,7 @@ cmp -s "$W/in/rgb8.png" "$W/self/s.png" || fail "a -f s.png -o s.png replaced th
 case $(uname -s) in MINGW*|MSYS*|CYGWIN*) ;; *)
   cp "$W/self/s.ppa" "$W/self/s.ref"; ln -sf s.ppa "$W/self/sl.png"
   if "$PPA" x -q -f "$W/self/s.ppa" -o "$W/self/sl.png" 2> "$W/self/e2"; then fail "x -f s.ppa -o a link to it"; fi
-  grep -q 'is the input itself (a link to it)' "$W/self/e2" || fail "x -f to a link: the message"
+  grep -q 'is the input itself (another name of it)' "$W/self/e2" || fail "x -f to a link: the message"
   cmp -s "$W/self/s.ppa" "$W/self/s.ref" || fail "x -f to a link replaced the input" ;;
 esac
 # -n writes nothing
