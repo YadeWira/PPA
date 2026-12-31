@@ -39,6 +39,8 @@ comes back byte for byte, and nothing is written unless it verified.
 | [PDA](https://github.com/YadeWira/PDA) | documents (PDF, Office, OpenDocument, EPUB, CHM, ...) | (new) |
 | [PZA](https://github.com/YadeWira/PZA) | deflate streams: zip, gzip, zlib | packZIP |
 | [PEA](https://github.com/YadeWira/PEA) | executables (PE, ELF, Mach-O), UPX-packed or not | (new) |
+| [PTA](https://github.com/YadeWira/PTA) | GPU block-compressed textures (BC7) | (new) |
+| [PM4A](https://github.com/YadeWira/PM4A) | M4A/MP4 audio (ALAC; AAC planned) | (new) |
 
 | Cousin | What it does | Why a cousin |
 |---|---|---|
@@ -90,7 +92,7 @@ and WebP-lossless) and [precomp](https://github.com/schnaader/precomp-cpp)
 0.4.7 (preflate and LZMA), one file at a time; each set's whole output
 against its input, every file extracted and compared ([details][wComp]).
 
-| set | files | size | packPNG 2.0n | precomp 0.4.7 | PPA 0.9.4 |
+| set | files | size | packPNG 2.0n | precomp 0.4.7 | PPA 0.9.5 |
 |---|---|---|---|---|---|
 | the PNG family of a sample corpus (PNG, APNG, MNG, JNG, CgBI) | 70 | 32.9 MB | 76.99% | 97.81% | **54.55%** |
 | photos as PNG (1.3 to 2.9 MP) | 20 | 40.3 MB | 73.92% | 103.62% | **58.76%** |

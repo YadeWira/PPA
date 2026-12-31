@@ -184,11 +184,11 @@ fails while it is not current.
 ### `ppa --version`
 
 ```
-ppa 0.9.4
+ppa 0.9.5
 stream_version: 9
 format_version: 1
-commit: 7f4a08f
-built: 2026/12/27
+commit: 50e6ae5
+built: 2026/12/31
 fpc: 3.2.2
 c_compiler: gcc 14.2.0
 c_simd: sse2, sse4.1 (the slow model)
