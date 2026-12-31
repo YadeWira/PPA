@@ -47,10 +47,24 @@ typedef int32_t HRESULT;
 typedef struct { uint32_t d1; uint16_t d2, d3; uint8_t d4[8]; } guid_t;
 
 enum { VT_EMPTY = 0, VT_BOOL = 11, VT_UI4 = 19, VT_UI8 = 21, VT_BSTR = 8 };
+/* Windows' PROPVARIANT: on x64 its union holds a count and a pointer (CA*
+   types), 16 bytes, and the whole 24; elsewhere 16. SetCoderProperties
+   takes an array of them: a smaller one would read props[1] and on wrong
+   (pea saw the level lost when it was not the first property) */
 typedef struct {
   uint16_t vt, r1, r2, r3;
-  union { uint64_t u64; uint32_t u32; int16_t b; void *p; } v;
+  union {
+    uint64_t u64; uint32_t u32; int16_t b; void *p;
+#ifdef _WIN64
+    struct { uint32_t n; void *p; } ca;
+#endif
+  } v;
 } propvariant_t;
+#ifdef _WIN64
+_Static_assert(sizeof(propvariant_t) == 24, "PROPVARIANT is 24 bytes on Windows x64");
+#else
+_Static_assert(sizeof(propvariant_t) == 16, "PROPVARIANT is 16 bytes");
+#endif
 
 /* what ppalib.pas gives: a BSTR the way this platform's 7-Zip frees it
    (Windows: OLE's SysAllocStringByteLen; elsewhere 7-Zip's own layout, a

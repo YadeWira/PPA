@@ -212,6 +212,10 @@ else
     done
   done
   ! cmp -s "$OUT/l5.7z" "$OUT/l9.7z" || { echo "FAIL: 7-Zip: -mx9 does not reach PPA"; exit 1; }
+  # the level as the second property: 7-Zip gives the properties as an
+  # array, read with Windows x64's PROPVARIANT size (24 bytes) or lost
+  (cd "$OUT/7in" && "../7z/7z$EXE" a -bso0 -bsp0 -m0=PPA:mt2:x9 -m1=Copy ../l9b.7z .)
+  ! cmp -s "$OUT/l5.7z" "$OUT/l9b.7z" || { echo "FAIL: 7-Zip: x9 after mt2 does not reach PPA"; exit 1; }
   echo "7-Zip with the PPA plugin: every sample back, $(wc -c < "$OUT/a.7z" | tr -d ' ') bytes; -mx1, 5 and 9 back"
 fi
 
